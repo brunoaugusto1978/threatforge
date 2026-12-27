@@ -1735,7 +1735,7 @@ function phishShow(a) {
   const factors = (a.factors || []).map(f => `<div class="factor"><b>+${esc(f.points)}</b> ${esc(f.reason)}
     <span class="muted">(${esc(f.source)})</span></div>`).join("") || '<span class="muted">No risk factors found.</span>';
   let note = "";
-  if (ev.needs_render) note = "This page is built by JavaScript, so its content could not be read. Review it in an isolated browser.";
+  if (ev.needs_render) note = "This page has little text and uses scripts, so some content may not have been read. Review it in an isolated browser.";
   else if (a.verdict === "unavailable") note = `The page did not answer normally (${a.error_code || "HTTP " + a.http_status}).`;
   else if (ev.compared_with_official === false && a.verdict !== "official") note = "The official site could not be read, so there was no comparison.";
   const allow = can("analyst") && ["phishing_likely", "suspicious", "inconclusive"].includes(a.verdict);

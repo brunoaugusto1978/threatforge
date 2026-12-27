@@ -142,19 +142,25 @@ def stats(_=Depends(require_viewer), db: Session = Depends(get_db),
 
 
 # --- Interface web (SPA single-file) ---
+# Sem isto o navegador pode manter o app.js antigo depois de uma atualizacao.
+# "no-cache" ainda permite guardar o arquivo, mas exige revalidar antes de usar.
+UI_HEADERS = {"Cache-Control": "no-cache"}
+
+
 @app.get("/", include_in_schema=False)
 def index():
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers=UI_HEADERS)
 
 
 @app.get("/invite/accept", include_in_schema=False)
 def invite_accept_page():
     # mesma SPA; o app.js detecta o token na URL e mostra a tela de aceite
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers=UI_HEADERS)
 
 
 @app.get("/app.js", include_in_schema=False)
 def app_js():
     return FileResponse(
-        os.path.join(STATIC_DIR, "app.js"), media_type="application/javascript"
+        os.path.join(STATIC_DIR, "app.js"), media_type="application/javascript",
+        headers=UI_HEADERS,
     )

@@ -36,6 +36,14 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
   Enterprise planner.
 - Migration `20261227_01_phishing`. The CI now runs the full pytest suite.
 
+### Fixed
+
+- The browser now revalidates the interface files (`Cache-Control: no-cache`).
+  After an upgrade it could keep the previous `app.js` with the new page, so new
+  menu items opened the dashboard.
+- The note for `inconclusive` pages no longer claims that a page with little
+  text and a script is built entirely by JavaScript.
+
 ### Security
 
 - Login verifies a password hash for unknown accounts too, closing a response
