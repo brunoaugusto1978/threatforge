@@ -39,6 +39,14 @@ def test_verify_parse_hash_redact_req6():
     assert "abc12345" not in log and "TF-VERIFY-<nonce:" in log
 
 
+@pytest.mark.parametrize("nonce", ["abc1234-", "abc123--", "-abc1234", "abc1234_"])
+def test_verify_keeps_the_whole_nonce(nonce):
+    for text in (f"TF-VERIFY-{nonce}", f"code: TF-VERIFY-{nonce} thanks", f"TF-VERIFY-{nonce}."):
+        assert verify.parse_verify_nonce(text) == nonce
+        assert nonce not in verify.redact_for_log(text)
+    assert verify.parse_verify_nonce("TF-VERIFY-" + "a" * 129) is None
+
+
 def test_control_requires_matching_pending_request_c5():
     """Mandatory test #5: TF-VERIFY without a pending request follows NORMAL flow."""
     db = make_session(); make_tenant(db, 1)

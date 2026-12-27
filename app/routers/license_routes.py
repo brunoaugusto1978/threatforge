@@ -10,7 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app import audit, config, enterprise_adapter, features
+from app import audit, config, enterprise_adapter, features, license_limits
 from app.auth import Principal, require_admin, require_viewer
 from app.database import get_db
 
@@ -62,6 +62,8 @@ def license_status_view() -> dict:
         "core_compatible": bool(status.get("core_compatible")),
         "allowed_features": features.allowed_features(),
         "blocked_features": features.blocked_features(),
+        "limits": {name: (status.get("limits") or {}).get(name)
+                   for name in ("max_tenants", "max_users")} if valid else {},
         "upgrade_contact": config.THREATFORGE_ENTERPRISE_CONTACT_EMAIL,
     }
 
@@ -87,11 +89,21 @@ def license_capabilities(_principal: Principal = Depends(require_viewer)):
     return license_capabilities_view()
 
 
+@router.get("/notice", dependencies=[Depends(require_admin)])
+def license_notice():
+    """Expiry warning for administrators. No license identifiers or limits."""
+    notice = license_limits.expiry_notice(enterprise_adapter.get_enterprise_status())
+    notice["contact"] = config.THREATFORGE_ENTERPRISE_CONTACT_EMAIL
+    return notice
+
+
 @router.get("/status", dependencies=[Depends(require_admin)])
 def license_status(request: Request,
                    db: Session = Depends(get_db),
                    principal: Principal = Depends(require_admin)):
     view = license_status_view()
+    view["usage"] = {"active_tenants": license_limits.active_tenants(db),
+                     "active_users": license_limits.active_users(db)}
     audit.record(
         db,
         actor=principal.subject,

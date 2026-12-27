@@ -6,13 +6,19 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.12.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.12.1 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.12.0.md`](docs/RELEASE_NOTES_v0.12.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.12.1.md`](docs/RELEASE_NOTES_v0.12.1.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.12.1 — License Enforcement
+
+Telegram collection stops when the license expires, the user and tenant limits in
+the license are applied to new registrations, and administrators see an expiry
+warning.
 
 ### v0.12.0 — Phishing Analysis and Takedown
 
@@ -207,10 +213,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.12.0`):
+Expected response (version tracks the current release, e.g. `0.12.1`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.12.0"}
+{"status":"ok","service":"threatforge","version":"0.12.1"}
 ```
 
 The API and UI will be available at:
@@ -706,7 +712,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.12.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.12.1 Community Preview**.
+ThreatForge v0.12.1 enforces license expiry and limits.
 ThreatForge v0.12.0 adds content-based phishing analysis and a takedown workflow.
 ThreatForge v0.11.1 corrects IOC enrichment verdict semantics and public
 status messages.
@@ -716,7 +723,7 @@ Future work is tracked in the canonical roadmap:
 
 - [ROADMAP.md](ROADMAP.md) — Community × Enterprise roadmap
 - [CHANGELOG.md](CHANGELOG.md) — completed milestones
-- [docs/RELEASE_NOTES_v0.12.0.md](docs/RELEASE_NOTES_v0.12.0.md) — current public preview release notes
+- [docs/RELEASE_NOTES_v0.12.1.md](docs/RELEASE_NOTES_v0.12.1.md) — current public preview release notes
 
 ## License
 

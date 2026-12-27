@@ -385,6 +385,9 @@ def main() -> int:
     healthcheck.touch_heartbeat()
     while True:
         healthcheck.touch_heartbeat()
+        if not features.is_enabled(features.Feature.COLLECTION_TELEGRAM):
+            LOG.error("collection.telegram license is no longer active; stopping")
+            return 2
         try:
             with SessionLocal() as db:
                 outcomes = run_all_once(db)
