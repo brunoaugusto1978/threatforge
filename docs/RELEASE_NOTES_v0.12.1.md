@@ -13,6 +13,8 @@ license is unchanged and has no user or tenant limit.
   use a seat.
 - Administrators see a warning from 14 days before the license ends and after it
   expires. Data and Community features remain available.
+- Invitations for people without an account work again.
+- Telegram verification codes ending in `-` are accepted.
 
 ## Upgrade
 

@@ -33,6 +33,10 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - The `max_users` and `max_tenants` limits of a license are now applied. New or
   reactivated users and tenants beyond the limit are refused with HTTP 402.
   Existing users keep their access. Community without a license has no limit.
+- Accepting an invitation for an e-mail without an account failed with an
+  internal error. The account is now created.
+- One in 64 Telegram source verification codes could never be confirmed, because
+  a code ending in `-` lost its last character.
 
 ## [0.12.0] — 2026-12-27 — Phishing Analysis and Takedown
 

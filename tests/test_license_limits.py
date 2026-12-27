@@ -114,6 +114,26 @@ def test_invite_cannot_bypass_the_limit(licensed, operator):
     assert guest.post("/invites/accept", json=accept).status_code == 200  # still usable
 
 
+def test_invited_new_user_can_accept_and_sign_in(tenant_admin_client):
+    """No license involved: the e-mail has no account before the invitation."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    tid = tenant_admin_client.get("/auth/me").json()["tenant_id"]
+    op = TestClient(app)
+    op.post("/auth/login", json={"email": "op@plat.com", "password": _operator_pw()})
+    r = op.post(f"/tenants/{tid}/invites", json={"email": "new@test.com", "role": "analyst"})
+    token = r.json()["invite_link"].split("token=")[1]
+    guest = TestClient(app)
+    accepted = guest.post("/invites/accept", json={"token": token, "password": "Invited12345!"})
+    assert accepted.status_code == 200, accepted.text
+    assert guest.get("/auth/me").json()["tenant_id"] == tid
+    login = TestClient(app).post("/auth/login", json={"email": "new@test.com", "password": "Invited12345!"})
+    assert login.status_code == 200
+    again = guest.post("/invites/accept", json={"token": token, "password": "Invited12345!"})
+    assert again.status_code == 400
+
+
 def test_notice_endpoint_is_admin_only_and_has_no_identifiers(licensed):
     licensed.set_limits(max_users=5)
     notice = licensed.get("/license/notice")

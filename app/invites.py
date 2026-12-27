@@ -100,7 +100,7 @@ def accept(db: Session, token: str, password: str, request: Request | None = Non
         license_limits.ensure_user_seat(db)
     if user is None:
         user = User(email=invite.email, role=invite.role, is_operator=False,
-                    tenant_id=invite.tenant_id)
+                    tenant_id=invite.tenant_id, pwd_version=0)  # becomes 1 below
         db.add(user)
     user.hashed_password = hash_password(password)
     user.role = invite.role

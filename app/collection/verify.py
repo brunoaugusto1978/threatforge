@@ -18,7 +18,8 @@ import hashlib
 import re
 
 # TF-VERIFY-<nonce>. Nonce is url-safe token, 8..128 chars.
-_VERIFY_RE = re.compile(r"\bTF-VERIFY-([A-Za-z0-9_-]{8,128})\b")
+# The nonce may end in "-", so a trailing \b would cut its last character.
+_VERIFY_RE = re.compile(r"\bTF-VERIFY-([A-Za-z0-9_-]{8,128})(?![A-Za-z0-9_-])")
 
 
 def parse_verify_nonce(text: str | None) -> str | None:
