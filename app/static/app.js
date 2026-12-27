@@ -128,6 +128,31 @@ async function logout() {
 function showOnly(id) {
   ["login", "createAdmin", "invite", "wizard", "operator", "app"].forEach(s =>
     $("#" + s).classList.toggle("hidden", s !== id));
+  if (id === "app" || id === "operator") loadLicenseNotice();
+  else $("#licenseNotice").classList.add("hidden");
+}
+
+function licenseNoticeText(n) {
+  const kind = n.trial ? "Trial license" : "Enterprise license";
+  const contact = n.contact ? ` Contact ${n.contact}.` : "";
+  if (n.state === "expired") {
+    return `${kind} expired. Enterprise features are locked; your data and Community features remain available.${contact}`;
+  }
+  const days = n.days_remaining === 1 ? "1 day" : `${n.days_remaining} days`;
+  return `${kind} expires in ${days} (${String(n.expires_at || "").slice(0, 10)} UTC).${contact}`;
+}
+
+// Administrators only; the notice never blocks the interface.
+async function loadLicenseNotice() {
+  const box = $("#licenseNotice");
+  let n = null;
+  if (can("admin")) {
+    try { n = await api("GET", "/license/notice"); } catch { /* no permission or offline */ }
+  }
+  const show = !!ME && !!n && (n.state === "expiring" || n.state === "expired");
+  box.classList.toggle("hidden", !show);
+  box.classList.toggle("expired", show && n.state === "expired");
+  box.textContent = show ? licenseNoticeText(n) : "";
 }
 
 function inviteTokenFromUrl() {

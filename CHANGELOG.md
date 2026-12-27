@@ -19,6 +19,21 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.12.1] — 2026-12-27 — License Enforcement
+
+### Added
+
+- Expiry warning for administrators, from 14 days before a license ends
+  (`GET /license/notice`). `/license/status` now reports limits and usage.
+
+### Fixed
+
+- The Telegram collection worker checked the license only at startup and kept
+  collecting after it expired. It now checks on every cycle and stops.
+- The `max_users` and `max_tenants` limits of a license are now applied. New or
+  reactivated users and tenants beyond the limit are refused with HTTP 402.
+  Existing users keep their access. Community without a license has no limit.
+
 ## [0.12.0] — 2026-12-27 — Phishing Analysis and Takedown
 
 ### Added

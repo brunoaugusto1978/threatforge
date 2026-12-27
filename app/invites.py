@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import Request
 from sqlalchemy.orm import Session
 
-from app import audit, config, mailer
+from app import audit, config, license_limits, mailer
 from app.models import Tenant, TenantInvite, User, utcnow
 from app.security import generate_invite_token, hash_password, hash_token
 
@@ -96,6 +96,8 @@ def accept(db: Session, token: str, password: str, request: Request | None = Non
     user = db.get(User, invite.user_id) if invite.user_id else None
     if user is None:
         user = db.query(User).filter(User.email == invite.email).first()
+    if user is None or not user.is_active:
+        license_limits.ensure_user_seat(db)
     if user is None:
         user = User(email=invite.email, role=invite.role, is_operator=False,
                     tenant_id=invite.tenant_id)

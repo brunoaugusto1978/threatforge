@@ -63,6 +63,9 @@
   #supportBanner { display: flex; align-items: center; justify-content: space-between;
     background: #3a2a12; color: #fbbf24; border-bottom: 1px solid #5a4012;
     padding: 8px 22px; font-size: 13px; }
+  #licenseNotice { background: #3a2a12; color: #fbbf24; border-bottom: 1px solid #5a4012;
+    padding: 8px 22px; font-size: 13px; }
+  #licenseNotice.expired { background: #3b1418; color: #fca5a5; border-bottom-color: #6b1f26; }
   .optabs { display: flex; gap: 4px; margin-bottom: 16px; }
   .optabs button { background: transparent; color: var(--muted); padding: 7px 13px; }
   .optabs button.active { background: var(--panel2); color: var(--txt); }
@@ -189,6 +192,7 @@
 </style>
 </head>
 <body>
+  <div id="licenseNotice" class="hidden" role="status"></div>
   <!-- LOGIN -->
   <section id="login">
     <h1>Threat<span style="color:var(--accent)">Forge</span></h1>

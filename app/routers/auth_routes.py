@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config
+from app import audit, config, license_limits
 from app.auth import Principal, current_tenant_id, get_principal, require_admin
 from app.database import get_db
 from app.models import User, utcnow
@@ -152,6 +152,7 @@ def create_user(payload: UserCreate, request: Request, db: Session = Depends(get
                 tid: int = Depends(current_tenant_id)):
     if db.scalar(select(User).where(User.email == payload.email)):
         raise HTTPException(status_code=409, detail="E-mail já cadastrado.")
+    license_limits.ensure_user_seat(db)
     user = User(
         email=payload.email,
         hashed_password=hash_password(payload.password),
@@ -199,6 +200,8 @@ def update_user(
         if payload.is_active is False:
             raise HTTPException(status_code=400, detail="Não é possível desativar a própria account.")
 
+    if payload.is_active and not user.is_active:
+        license_limits.ensure_user_seat(db)
     if payload.role is not None:
         user.role = payload.role
     if payload.is_active is not None:

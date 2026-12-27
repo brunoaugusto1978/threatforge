@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, invites
+from app import audit, invites, license_limits
 from app.auth import (
     Principal,
     operator_can_access_tenant,
@@ -72,6 +72,8 @@ def create_tenant(payload: TenantCreate, request: Request, db: Session = Depends
         i += 1
     if db.scalar(select(User).where(User.email == payload.admin_email)):
         raise HTTPException(status_code=409, detail="E-mail de admin já em uso.")
+    license_limits.ensure_tenant_seat(db)
+    license_limits.ensure_user_seat(db)
 
     tenant = Tenant(name=payload.name, slug=slug, status="active")
     db.add(tenant)
@@ -128,6 +130,8 @@ def set_tenant_status(tenant_id: int, request: Request, status: str,
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant not found.")
+    if status == "active" and tenant.status != "active":
+        license_limits.ensure_tenant_seat(db)
     tenant.status = status
     db.commit()
     db.refresh(tenant)
@@ -173,6 +177,8 @@ def create_or_resend_invite(tenant_id: int, payload: InviteCreate, request: Requ
     other = db.query(User).filter(User.email == payload.email).first()
     if other is not None and other.tenant_id not in (None, tenant_id):
         raise HTTPException(status_code=409, detail="E-mail já pertence a outro tenant.")
+    if other is None or not other.is_active:
+        license_limits.ensure_user_seat(db)
     inv = invites.create_invite(db, tenant=tenant, email=payload.email, role=payload.role,
                                 user=other, invited_by=principal.subject, request=request)
     return {"invite_id": inv["invite"].id, "email": payload.email,
