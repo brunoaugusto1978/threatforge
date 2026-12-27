@@ -625,7 +625,8 @@ function navigate(view) {
   return ({ dashboard: viewDashboard, intelligence: viewIntelligence, iocs: viewIocs,
      brands: viewBrands, watchlist: viewWatchlist, org: viewOrg, users: viewUsers,
      audit: viewAudit, cases: viewCases, integrations: viewIntegrations,
-     exposure: viewExposure, credentials: viewCredentials }[view] || viewDashboard)();
+     exposure: viewExposure, credentials: viewCredentials,
+     phishing: viewPhishing }[view] || viewDashboard)();
 }
 
 let DASH_OVERVIEW = null;
@@ -1646,6 +1647,165 @@ async function deleteBrand(id) {
 // ---- Users ----
 
 // ---- Investigation Cases ----
+// ---- Phishing analysis & takedown ----
+const _PH_VERDICT = {
+  phishing_likely: ["Phishing likely", "#c0392b"], suspicious: ["Suspicious", "#d9772e"],
+  inconclusive: ["Inconclusive", "#555"], low: ["Low", "#2e7d32"],
+  official: ["Official site", "#2f6fab"], unavailable: ["Unavailable", "#555"],
+};
+const _TD_STATUS = {
+  draft: ["Draft", "#555"], notified: ["Notified", "#b8860b"], removed: ["Removed", "#2e7d32"],
+  reappeared: ["Back online", "#c0392b"], closed: ["Closed", "#2f6fab"], cancelled: ["Cancelled", "#555"],
+};
+function _phPill(map, key) {
+  const [label, color] = map[key] || [key, "#555"];
+  return _pill(label, color, "#fff");
+}
+function _phWhen(v) { return v ? esc(String(v).slice(0, 16).replace("T", " ")) : "—"; }
+
+async function viewPhishing() {
+  const m = $("#main");
+  m.innerHTML = `<h2 class="title">Phishing analysis and takedown</h2>`;
+  let brands = [];
+  try { brands = (await api("GET", "/brands")).filter(b => b.status !== "archived"); }
+  catch (e) { toast(e.message, true); }
+  if (can("analyst")) {
+    const p = el("div", { class: "panel" });
+    if (!brands.length) {
+      p.append(el("span", { class: "muted" }, "Add a brand first. Pages are compared with its official site."));
+    } else {
+      p.innerHTML = `<div class="row">
+        <div style="flex:1;min-width:260px"><label for="phUrl">Suspicious URL</label>
+          <input id="phUrl" style="width:100%" placeholder="hxxps://example[.]com/login"></div>
+        <div><label for="phBrand">Brand</label><select id="phBrand">${brands.map(b =>
+          `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("")}</select></div>
+        <button data-action="phishAnalyze" id="phGo">Analyze</button></div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:10px">
+          <input type="checkbox" id="phCase"> Open a case and keep the page HTML as evidence</label>
+        <div class="muted" style="font-size:12px;margin-top:8px">The server requests this page once, plus its icon and
+          your official site for comparison. The page's host will see the server's IP address.</div>`;
+    }
+    m.append(p);
+  }
+  m.append(el("div", { id: "phDetail" }));
+  m.append(el("div", { class: "panel", id: "tdList" }, "loading…"));
+  m.append(el("div", { class: "panel", id: "phList" }, "loading…"));
+  await phishReload();
+}
+
+async function phishReload() {
+  try {
+    const [tds, rows] = await Promise.all([
+      api("GET", "/phishing/takedowns"), api("GET", "/phishing/analyses")]);
+    $("#tdList").innerHTML = `<b>Takedowns</b>` + (tds.length ? `<table style="margin-top:8px"><thead><tr>
+      <th>Host</th><th>Status</th><th>Notices</th><th>Last check</th><th></th></tr></thead><tbody>${tds.map(t => `<tr>
+      <td><code>${esc(defang(t.host))}</code></td><td>${_phPill(_TD_STATUS, t.status)}</td>
+      <td>${esc(t.notify_count)}</td><td class="muted">${_phWhen(t.last_checked_at)} ${esc(t.last_outcome)}</td>
+      <td>${actBtn("tdDetail", t.id, "Open")}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="muted" style="margin-top:8px">No takedowns yet.</div>');
+    $("#phList").innerHTML = `<b>Analyses</b>` + (rows.length ? `<table style="margin-top:8px"><thead><tr>
+      <th>Host</th><th>Brand</th><th>Score</th><th>Verdict</th><th>Date (UTC)</th><th></th></tr></thead><tbody>${rows.map(a => `<tr>
+      <td><code>${esc(defang(a.host))}</code></td><td>${esc(a.brand_name)}</td>
+      <td>${scoreBar(a.score)} <span class="muted">${esc(a.score)}</span></td>
+      <td>${_phPill(_PH_VERDICT, a.verdict)}</td><td class="muted">${_phWhen(a.created_at)}</td>
+      <td>${actBtn("phishDetail", a.id, "Details")}</td></tr>`).join("")}</tbody></table>`
+      : '<div class="muted" style="margin-top:8px">No pages analyzed yet.</div>');
+  } catch (e) { $("#phList").textContent = e.message; $("#tdList").textContent = ""; }
+}
+
+async function phishAnalyze() {
+  const btn = $("#phGo");
+  btn.disabled = true; btn.textContent = "Analyzing…";
+  try {
+    const a = await api("POST", "/phishing/analyses", { url: $("#phUrl").value,
+      brand_id: Number($("#phBrand").value), open_case: $("#phCase").checked });
+    $("#phUrl").value = "";
+    phishShow(a);
+    await phishReload();
+  } catch (e) { toast(e.message, true); }
+  finally { btn.disabled = false; btn.textContent = "Analyze"; }
+}
+
+async function phishDetail(id) {
+  try { phishShow(await api("GET", `/phishing/analyses/${id}`)); } catch (e) { toast(e.message, true); }
+}
+
+function phishShow(a) {
+  const ev = a.evidence || {};
+  const factors = (a.factors || []).map(f => `<div class="factor"><b>+${esc(f.points)}</b> ${esc(f.reason)}
+    <span class="muted">(${esc(f.source)})</span></div>`).join("") || '<span class="muted">No risk factors found.</span>';
+  let note = "";
+  if (ev.needs_render) note = "This page is built by JavaScript, so its content could not be read. Review it in an isolated browser.";
+  else if (a.verdict === "unavailable") note = `The page did not answer normally (${a.error_code || "HTTP " + a.http_status}).`;
+  else if (ev.compared_with_official === false && a.verdict !== "official") note = "The official site could not be read, so there was no comparison.";
+  const allow = can("analyst") && ["phishing_likely", "suspicious", "inconclusive"].includes(a.verdict);
+  $("#phDetail").innerHTML = `<div class="panel">
+    <b>${esc(defang(a.final_url || a.url))}</b>
+    <div style="margin:8px 0">${_phPill(_PH_VERDICT, a.verdict)} score ${esc(a.score)}/100 · brand ${esc(a.brand_name)}</div>
+    ${note ? `<div class="muted" style="margin-bottom:8px">${esc(note)}</div>` : ""}${factors}
+    <div class="muted" style="font-size:12px;margin-top:10px">IP ${esc(a.ip || "—")} · HTTP ${esc(a.http_status || "—")}
+      · redirects ${esc((ev.redirects || []).length)} · title “${esc(ev.title || "")}”<br>
+      SHA-256 <code>${esc(a.content_sha256 || "—")}</code></div>
+    <div class="row" style="margin-top:12px">
+      ${allow ? `<div><label for="tdLang">Notice language</label><select id="tdLang">
+        <option value="en">English</option><option value="pt">Português</option></select></div>
+        ${actBtn("phishTakedown", a.id, "Prepare takedown", "")}` : ""}
+      ${a.case_id ? actBtn("phishOpenCase", a.case_id, `Open case #${a.case_id}`) : ""}</div></div>`;
+}
+
+async function phishTakedown(id) {
+  toast("Looking up abuse contacts…");
+  try {
+    const t = await api("POST", `/phishing/analyses/${id}/takedown`, { language: $("#tdLang").value });
+    takedownShow(t); await phishReload();
+  } catch (e) {
+    if (e.detail && e.detail.existing_takedown_id) await takedownDetail(e.detail.existing_takedown_id);
+    toast(e.message, true);
+  }
+}
+
+async function takedownDetail(id) {
+  try { takedownShow(await api("GET", `/phishing/takedowns/${id}`)); } catch (e) { toast(e.message, true); }
+}
+
+function takedownShow(t) {
+  const live = ["draft", "notified", "reappeared"].includes(t.status);
+  const contacts = (t.contacts || []).map(c => `<code>${esc(c.email)}</code> <span class="muted">(${esc(c.kind)})</span>`).join(" · ")
+    || '<span class="muted">No abuse address is published. Look for a report form at the hosting provider.</span>';
+  const history = (t.history || []).slice().reverse().map(h => `<div class="factor">${_phWhen(h.at)} · ${esc(h.kind)}
+    ${esc(h.outcome || h.status || "")} ${esc(h.note || h.reason || "")} <span class="muted">${esc(h.actor)}</span></div>`).join("");
+  $("#phDetail").innerHTML = `<div class="panel"><b>Takedown #${esc(t.id)} — ${esc(defang(t.host))}</b>
+    <div style="margin:8px 0">${_phPill(_TD_STATUS, t.status)} ${t.monitor_until ? `<span class="muted">monitored until ${_phWhen(t.monitor_until)}</span>` : ""}</div>
+    <div>Abuse contacts: ${contacts}</div>
+    <label for="tdSubject">Subject</label><input id="tdSubject" readonly style="width:100%" value="${esc(t.notice_subject).replace(/"/g, "&quot;")}">
+    <label for="tdBody">Notice</label><textarea id="tdBody" readonly rows="14" style="width:100%">${esc(t.notice_body)}</textarea>
+    <div class="muted" style="font-size:12px;margin-top:6px">ThreatForge does not send this notice. Review it, add your
+      contact details, send it, then record it here.</div>
+    <div class="row" style="margin-top:12px"><button class="sm" data-action="tdCopy">Copy notice</button>
+      ${can("analyst") ? `${live ? actBtn("tdNotified", t.id, t.status === "draft" ? "I sent the notice" : "I sent another notice") : ""}
+      ${["notified", "removed", "reappeared"].includes(t.status) ? actBtn("tdRecheck", t.id, "Check now") : ""}
+      ${["notified", "removed", "reappeared"].includes(t.status) ? actBtn("tdClose", t.id, "Close") : ""}
+      ${live ? actBtn("tdCancel", t.id, "Cancel takedown") : ""}` : ""}</div>
+    <div style="margin-top:12px"><b>History</b>${history}</div></div>`;
+}
+
+async function takedownCopy() {
+  const text = `${$("#tdSubject").value}\n\n${$("#tdBody").value}`;
+  try { await navigator.clipboard.writeText(text); toast("Notice copied"); }
+  catch (_) { $("#tdBody").select(); toast("Press Ctrl+C to copy the selected text", true); }
+}
+async function takedownStatus(id, status) {
+  try { takedownShow(await api("PATCH", `/phishing/takedowns/${id}`, { status })); await phishReload(); }
+  catch (e) { toast(e.message, true); }
+}
+async function takedownRecheck(id) {
+  toast("Checking the page…");
+  try {
+    const t = await api("POST", `/phishing/takedowns/${id}/recheck`);
+    takedownShow(t); toast(`Result: ${t.check.outcome}`); await phishReload();
+  } catch (e) { toast(e.message, true); }
+}
+
 const CASE_STATUSES = ["open", "triage", "investigating", "contained", "closed", "false_positive"];
 const CASE_ACTIVE = ["open", "triage", "investigating", "contained"];
 const SEV_COLOR = { critico: "var(--red)", alto: "var(--orange)", medio: "var(--yellow)", baixo: "var(--gray)" };
@@ -2364,6 +2524,16 @@ async function doChangePassword() {
 const ACTIONS = {
   enrich: (id) => enrich(id),
   iocDetail: (id) => iocDetail(id),
+  phishAnalyze: () => phishAnalyze(),
+  phishDetail: (id) => phishDetail(id),
+  phishTakedown: (id) => phishTakedown(id),
+  tdDetail: (id) => takedownDetail(id),
+  tdCopy: () => takedownCopy(),
+  tdRecheck: (id) => takedownRecheck(id),
+  tdNotified: (id) => takedownStatus(id, "notified"),
+  tdClose: (id) => takedownStatus(id, "closed"),
+  tdCancel: (id) => takedownStatus(id, "cancelled"),
+  phishOpenCase: (id) => { navigate("cases"); setTimeout(() => caseDetail(id), 50); },
   scanFast: (id) => scan(id, false),
   scanDeep: (id) => scan(id, true),
   findings: (id) => findings(id),

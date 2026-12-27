@@ -1052,3 +1052,77 @@ class AlertOutbox(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+# ---------------------------------------------------------------------------
+# Phishing analysis and takedown (v0.12.0)
+# ---------------------------------------------------------------------------
+class PhishingAnalysis(Base):
+    """One content-based analysis of a suspicious page (append-only)."""
+    __tablename__ = "phishing_analysis"
+    __table_args__ = (
+        Index("ix_phishing_tenant_created", "tenant_id", "created_at"),
+        Index("ix_phishing_tenant_verdict", "tenant_id", "verdict"),
+        Index("ix_phishing_brand", "brand_id"),
+        Index("ix_phishing_case", "case_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    brand_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    case_id: Mapped[int | None] = mapped_column(
+        ForeignKey("investigation_cases.id", ondelete="SET NULL"), nullable=True)
+    # snapshot: the record stays readable after the brand is deleted
+    brand_name: Mapped[str] = mapped_column(String(255))
+    url: Mapped[str] = mapped_column(String(2048))
+    final_url: Mapped[str] = mapped_column(String(2048), default="")
+    host: Mapped[str] = mapped_column(String(255), default="")
+    ip: Mapped[str] = mapped_column(String(64), default="")
+    http_status: Mapped[int] = mapped_column(Integer, default=0)
+    verdict: Mapped[str] = mapped_column(String(20))
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    factors: Mapped[list] = mapped_column(JSON, default=list)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    content_sha256: Mapped[str] = mapped_column(String(64), default="")
+    error_code: Mapped[str] = mapped_column(String(40), default="")
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TakedownRequest(Base):
+    """Removal follow-up for one URL. Rules live in ``app.phishing.takedown``."""
+    __tablename__ = "takedown_request"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft','notified','removed','reappeared','closed','cancelled')",
+            name="ck_takedown_status"),
+        Index("ix_takedown_tenant_status", "tenant_id", "status"),
+        Index("ix_takedown_analysis", "analysis_id"),
+        Index("ix_takedown_next_check", "next_check_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    analysis_id: Mapped[int] = mapped_column(
+        ForeignKey("phishing_analysis.id", ondelete="CASCADE"))
+    brand_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    url: Mapped[str] = mapped_column(String(2048))
+    host: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    contacts: Mapped[list] = mapped_column(JSON, default=list)
+    notice_subject: Mapped[str] = mapped_column(String(250), default="")
+    notice_body: Mapped[str] = mapped_column(Text, default="")
+    notify_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_outcome: Mapped[str] = mapped_column(String(20), default="")
+    offline_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    monitor_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    history: Mapped[list] = mapped_column(JSON, default=list)
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow)

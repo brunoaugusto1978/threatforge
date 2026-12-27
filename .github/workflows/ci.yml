@@ -47,3 +47,12 @@ jobs:
       - name: Run isolation selftest
         run: |
           python -m app.selftest_isolation
+
+      - name: Check frontend syntax
+        run: |
+          node --check app/static/app.js
+
+      - name: Run test suite
+        run: |
+          pip install -r requirements-dev.txt
+          python -m pytest tests -q

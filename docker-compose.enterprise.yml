@@ -1,6 +1,6 @@
 services:
   api:
-    image: threatforge-enterprise-api:0.11.0-local
+    image: threatforge-enterprise-api:0.12.0-local
 
     build:
       context: .
@@ -23,7 +23,7 @@ services:
 
   collector:
     profiles: ["telegram-collector"]
-    image: threatforge-enterprise-api:0.11.0-local
+    image: threatforge-enterprise-api:0.12.0-local
     command: ["python", "-m", "app.collection.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -49,6 +49,34 @@ services:
       - ${THREATFORGE_ENTERPRISE_LICENSE_HOST_FILE}:/run/secrets/threatforge-license.json:ro
       - ${THREATFORGE_ENTERPRISE_PUBLIC_KEY_HOST_FILE}:/run/secrets/threatforge-license-public.pem:ro
       - ${THREATFORGE_TELEGRAM_COLLECTION_BOT_TOKEN_HOST_FILE:-/dev/null}:/run/secrets/telegram-collection-bot-token:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.collection.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    restart: on-failure:5
+
+  takedown-worker:
+    profiles: ["takedown"]
+    image: threatforge-enterprise-api:0.12.0-local
+    command: ["python", "-m", "app.phishing.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
+      THREATFORGE_EDITION: enterprise
+      THREATFORGE_ENTERPRISE_LICENSE_FILE: /run/secrets/threatforge-license.json
+      THREATFORGE_ENTERPRISE_PUBLIC_KEY_FILE: /run/secrets/threatforge-license-public.pem
+      THREATFORGE_ENTERPRISE_LICENSE_KEY_ID: ${THREATFORGE_ENTERPRISE_LICENSE_KEY_ID}
+      THREATFORGE_ENTERPRISE_INSTALLATION_ID: ${THREATFORGE_ENTERPRISE_INSTALLATION_ID}
+      THREATFORGE_TAKEDOWN_POLL_INTERVAL: ${THREATFORGE_TAKEDOWN_POLL_INTERVAL:-60}
+      THREATFORGE_COLLECTION_HEARTBEAT_FILE: /tmp/threatforge-takedown-heartbeat
+      THREATFORGE_COLLECTION_HEARTBEAT_MAX_AGE: "720"
+    volumes:
+      - ${THREATFORGE_ENTERPRISE_LICENSE_HOST_FILE}:/run/secrets/threatforge-license.json:ro
+      - ${THREATFORGE_ENTERPRISE_PUBLIC_KEY_HOST_FILE}:/run/secrets/threatforge-license-public.pem:ro
     depends_on:
       db:
         condition: service_healthy

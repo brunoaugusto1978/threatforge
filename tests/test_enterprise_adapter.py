@@ -177,7 +177,8 @@ def test_status_propagates_dates_versions_and_core_compatibility(monkeypatch):
         lambda _name: SimpleNamespace(get_enterprise_license_summary=summary),
     )
     status = adapter.get_enterprise_status()
-    assert seen["core_version"] == "0.11.0"
+    from app import config
+    assert seen["core_version"] == config.APP_VERSION
     assert status["issued_at"] == "2026-07-18T16:18:39Z"
     assert status["expires_at"] == "2026-10-16T16:18:39Z"
     assert status["enterprise_version"] == "0.11.0"

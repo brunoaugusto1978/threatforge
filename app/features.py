@@ -39,6 +39,9 @@ class Feature(str, Enum):
     # commercial alias may satisfy them (see _ENTERPRISE_ALIASES below).
     COLLECTION_TELEGRAM = "collection.telegram"
     ANALYSIS_TELEGRAM = "analysis.telegram"
+    # Scheduled takedown follow-up (v0.12.0). Manual analysis, notices and checks
+    # are Community; only the scheduled planner is Enterprise.
+    TAKEDOWN_AUTOMATION = "takedown.automation"
 
 
 # Features que exigem licença ativa. Tudo aqui é Enterprise; vendável por flag.
@@ -53,6 +56,7 @@ PREMIUM: set[Feature] = {
     Feature.FEEDS_ENRICHMENT,
     Feature.COLLECTION_TELEGRAM,
     Feature.ANALYSIS_TELEGRAM,
+    Feature.TAKEDOWN_AUTOMATION,
 }
 
 # Rótulos amigáveis usados na mensagem 402 (mantém a string do PDF original).
@@ -67,6 +71,7 @@ _FEATURE_LABEL: dict[str, str] = {
     Feature.FEEDS_ENRICHMENT.value: "Feed enrichment",
     Feature.COLLECTION_TELEGRAM.value: "Telegram intelligence collection",
     Feature.ANALYSIS_TELEGRAM.value: "Telegram intelligence analysis",
+    Feature.TAKEDOWN_AUTOMATION.value: "Scheduled takedown follow-up",
 }
 
 # Canonical public key -> set of license keys that also satisfy it. The canonical
@@ -87,6 +92,7 @@ _ENTERPRISE_ALIASES: dict[str, set[str]] = {
     # canonical key. This keeps the v0.11.0 feature contract auditable.
     Feature.COLLECTION_TELEGRAM.value: {Feature.COLLECTION_TELEGRAM.value},
     Feature.ANALYSIS_TELEGRAM.value: {Feature.ANALYSIS_TELEGRAM.value},
+    Feature.TAKEDOWN_AUTOMATION.value: {Feature.TAKEDOWN_AUTOMATION.value},
 }
 
 

@@ -9,6 +9,7 @@ import logging
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from app import config
 from app.models import AuditLog
 
 logger = logging.getLogger(__name__)
@@ -22,9 +23,13 @@ _REDACT = {"password", "current_password", "new_password", "temporary_password",
 def _client_ip(request: Request | None) -> str | None:
     if request is None:
         return None
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()[:64]
+    hops = config.TRUSTED_PROXY_HOPS
+    if hops:
+        # Each trusted proxy appends the peer it saw, so only the last `hops`
+        # entries are reliable; anything to their left was sent by the client.
+        chain = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+        if len(chain) >= hops:
+            return chain[-hops][:64]
     return request.client.host if request.client else None
 
 
