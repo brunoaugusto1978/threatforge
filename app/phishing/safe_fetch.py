@@ -147,7 +147,9 @@ def _open_socket(target: Target, ip: str, timeout: float):
     if target.scheme != "https":
         return sock, None
     try:
-        return ssl.create_default_context().wrap_socket(sock, server_hostname=target.host), True
+        verified_ctx = ssl.create_default_context()
+        verified_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        return verified_ctx.wrap_socket(sock, server_hostname=target.host), True
     except ssl.SSLCertVerificationError:
         sock.close()
     except (OSError, ValueError):
@@ -156,6 +158,7 @@ def _open_socket(target: Target, ip: str, timeout: float):
     # An invalid certificate is itself evidence. No secret is ever sent, so the
     # page is still read, and ``tls_valid=False`` records the condition.
     ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     sock = dial()
