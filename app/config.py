@@ -11,7 +11,7 @@ DATABASE_URL: str = os.environ.get("DATABASE_URL", "sqlite:///./threatforge.db")
 
 # Single source of truth for the app/service version (FastAPI docs, /health, etc).
 # Keep this in sync with the release tag; do not hardcode the version elsewhere.
-APP_VERSION: str = "0.11.1"
+APP_VERSION: str = "0.12.0"
 
 # --- Auth / sessão ---
 # Segredo para assinar JWT. Se vazio, cai no API_KEY (defina um próprio em prod).
@@ -20,6 +20,9 @@ JWT_TTL_SECONDS: int = int(os.environ.get("JWT_TTL_SECONDS", "28800") or "28800"
 # Cookie Secure (HTTPS). Default false para rodar em http://localhost no MVP.
 COOKIE_SECURE: bool = os.environ.get("COOKIE_SECURE", "false").lower() == "true"
 COOKIE_NAME: str = "tf_session"
+# Reverse proxies in front of the app that append to X-Forwarded-For. With 0 the
+# header is ignored, because any client can forge it.
+TRUSTED_PROXY_HOPS: int = max(0, int(os.environ.get("TRUSTED_PROXY_HOPS", "0") or "0"))
 # Initial admin (created on startup if there are no users)
 BOOTSTRAP_ADMIN_EMAIL: str = os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "")
 BOOTSTRAP_ADMIN_PASSWORD: str = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "")

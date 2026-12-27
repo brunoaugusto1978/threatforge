@@ -30,7 +30,7 @@ def test_license_status_reports_overlay_metadata_without_secrets(monkeypatch):
 
     view = license_routes.license_status_view()
     assert view["reason"] == "valid"
-    assert view["core_version"] == "0.11.0"
+    assert view["core_version"] == license_routes.config.APP_VERSION
     assert view["enterprise_version"] == "0.11.0"
     assert view["expires_at"] == "2026-10-16T16:18:39Z"
     assert view["core_compatible"] is True

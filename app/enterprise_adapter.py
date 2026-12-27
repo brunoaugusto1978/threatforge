@@ -178,6 +178,17 @@ def register_collection_extensions(
         return {}
 
 
+def register_takedown_extensions(planners, *, replace: bool = True) -> dict[str, str]:
+    """Let the private package register its takedown follow-up planner."""
+    integration = _load_enterprise_integration()
+    if integration is None or not hasattr(integration, "register_takedown_extensions"):
+        return {}
+    try:
+        return dict(integration.register_takedown_extensions(planners, replace=replace) or {})
+    except Exception:  # noqa: BLE001 — never propagate Enterprise internals
+        return {}
+
+
 def generate_enterprise_pdf_report(
     report: dict[str, Any],
     output_path: str | Path,

@@ -11,7 +11,8 @@ and [`docs/LICENSE_FAQ.md`](docs/LICENSE_FAQ.md); for shipped history see
 
 ## Where we are
 
-**v0.9.0 — Community Preview** (first public release). Delivered on `main`:
+**v0.12.0 — Community Preview.** Phishing analysis and takedown joined the platform,
+after Telegram Intelligence in v0.11.0. Delivered since the first public release:
 multi-tenant/RBAC/audit, investigation cases/evidence/export, gated integrations
 catalog, Exposure Monitoring, Attack Surface Discovery, Correlation, Credential
 Intelligence and reports, plus the AGPL-3.0 / Enterprise licensing model.
@@ -41,7 +42,10 @@ Next steps:
 
 Enterprise is an overlay installed on top of Community. It shares the same
 database and schema and unlocks capabilities through the feature gate
-(`app/features.py`) and the pluggable registries. **Not started yet** — planned:
+(`app/features.py`) and the pluggable registries.
+
+Implemented: signed licensing, premium PDF, Telegram collection and analysis, and
+scheduled takedown follow-up. Planned:
 
 - **Dark/deep-web feeds** — automated collection connectors from lawful sources
   (behind the gate; connectors live outside this repository).
@@ -50,10 +54,6 @@ database and schema and unlocks capabilities through the feature gate
   prefix; never email + password.
 - **Premium integrations** — production MISP and OpenCTI connectors and generic
   threat-intel integration.
-- **Premium PDF / export** — enterprise PDF export for cases and credential
-  dossiers, and additional export formats.
-- **Enterprise packaging & license activation** — installable package,
-  `THREATFORGE_EDITION=enterprise` + license key resolution, entitlement checks.
 
 ## Principles
 

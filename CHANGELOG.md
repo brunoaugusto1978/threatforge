@@ -19,6 +19,41 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.12.0] — 2026-12-27 — Phishing Analysis and Takedown
+
+### Added
+
+- Content-based phishing analysis of a URL against a brand: requested data,
+  brand use, official assets, icon, text and layout comparison. Every point has
+  a reason; pages built only by JavaScript are reported as `inconclusive`.
+- SSRF-resistant page retrieval with address pinning, per-hop checks and limits
+  on redirects, size, decompression and total time.
+- Optional case creation with the captured HTML kept as hashed evidence.
+- Takedown workflow: published abuse contacts through RDAP, notice text in
+  Portuguese and English, status history, manual re-check and 15-day monitoring
+  after removal. ThreatForge does not send notices.
+- `takedown.automation` feature gate and an optional follow-up worker for the
+  Enterprise planner.
+- Migration `20261227_01_phishing`. The CI now runs the full pytest suite.
+
+### Security
+
+- Login verifies a password hash for unknown accounts too, closing a response
+  time difference that revealed which e-mails exist.
+- `X-Forwarded-For` is ignored unless `TRUSTED_PROXY_HOPS` is set, so clients
+  can no longer forge the IP recorded in the audit trail.
+- HTTP client request URLs are no longer logged; they could contain the Telegram
+  bot token. Rotate the token if existing logs were shared.
+- Values placed in Telegram HTML alerts are escaped.
+
+### Upgrade notes
+
+- **Enterprise:** install threatforge-enterprise 0.12.0 first. Version 0.11.0
+  rejects this core version and disables every licensed feature.
+- Behind a reverse proxy, set `TRUSTED_PROXY_HOPS` (usually `1`); otherwise the
+  audit trail records the proxy address.
+- Page analysis needs direct outbound HTTP/HTTPS; `HTTP_PROXY` is not used.
+
 ## [0.11.1] — 2026-08-03 — IOC Enrichment Verdict and Status Hotfix
 ### Fixed
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import smtplib
+from html import escape
 from email.message import EmailMessage
 
 import httpx
@@ -100,11 +101,11 @@ def send_finding_alert(brand: Brand, f: BrandFinding) -> dict:
 
     text = (
         f"{emoji} <b>ThreatForge — Brand abuse</b>\n"
-        f"Brand: <b>{brand.name}</b>\n"
-        f"Domain: <code>{_defang(f.domain)}</code>\n"
+        f"Brand: <b>{escape(brand.name)}</b>\n"
+        f"Domain: <code>{escape(_defang(f.domain))}</code>\n"
         f"Veredito: <b>{f.verdict.upper()}</b> (score {f.score}/100, "
         f"{f.similarity}% similar)\n"
-        f"Motivos: {reasons or 'n/d'}"
+        f"Motivos: {escape(reasons) or 'n/d'}"
     )
     subject = f"[ThreatForge] {f.verdict.upper()} — brand abuse {brand.name}: {_defang(f.domain)}"
     body = (
@@ -157,10 +158,10 @@ def send_vip_credential_alert(asset: MonitoredAsset, identity: CredentialIdentit
     }
     text = (
         "🔴 <b>ThreatForge — VIP credential leak</b>\n"
-        f"VIP: <b>{asset.label}</b> ({asset.criticality})\n"
-        f"E-mail: <code>{identity.email}</code>\n"
+        f"VIP: <b>{escape(asset.label)}</b> ({asset.criticality})\n"
+        f"E-mail: <code>{escape(identity.email)}</code>\n"
         f"Leaks: <b>{identity.leak_count}</b> · risco {identity.max_risk}/100\n"
-        f"Fontes: {', '.join(s['sources']) or 'n/d'}"
+        f"Fontes: {escape(', '.join(s['sources'])) or 'n/d'}"
     )
     subject = f"[ThreatForge] VIP credential leak — {asset.label} ({identity.email})"
     body = (

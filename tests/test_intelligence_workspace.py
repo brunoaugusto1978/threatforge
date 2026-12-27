@@ -352,6 +352,6 @@ def test_intelligence_static_ui_separates_feed_from_integrations():
     assert "Why this was detected" in source
     assert 'data-action="intelligenceOpenFinding"' in source
     assert 'data-action="intelligenceOpenCase"' in source
-    assert "Current release: v0.10.1" in readme
-    assert "Upcoming v0.11.0" in readme
+    from app.config import APP_VERSION
+    assert f"Current release: v{APP_VERSION}" in readme
     assert "Inbound collection flow" in readme

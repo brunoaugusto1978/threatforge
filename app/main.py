@@ -28,11 +28,15 @@ from app.routers import (
     invites_routes,
     observables,
     org_routes,
+    phishing_routes,
     reports,
     tenants_routes,
 )
 
 logging.basicConfig(level=logging.INFO)
+# httpx logs full request URLs at INFO, and Telegram puts the bot token in the URL.
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 app = FastAPI(
     title="ThreatForge",
@@ -93,6 +97,7 @@ app.include_router(observables.router)
 app.include_router(intel.router)
 app.include_router(reports.router)
 app.include_router(brands.router)
+app.include_router(phishing_routes.router)
 app.include_router(cases_routes.router)
 app.include_router(cases_routes.finding_router)
 app.include_router(integrations_routes.router)

@@ -22,6 +22,7 @@ from app.security import (
     create_token,
     generate_password,
     hash_password,
+    hash_secret,
     needs_rehash,
     verify_password,
 )
@@ -32,6 +33,9 @@ router = APIRouter(tags=["auth"])
 _login_attempts: dict[str, list[float]] = {}
 _MAX_ATTEMPTS = 5
 _WINDOW = 300.0  # 5 min
+
+# Verified when the account does not exist, so response time does not reveal it.
+_DUMMY_HASH = hash_secret(generate_password())
 
 
 def _rate_limited(key: str) -> bool:
@@ -68,7 +72,8 @@ def login(payload: LoginRequest, request: Request, response: Response,
 
     user = db.scalar(select(User).where(User.email == email))
     # comparison always computes a hash to mitigate timing/user enumeration
-    ok = bool(user) and user.is_active and verify_password(payload.password, user.hashed_password)
+    matches = verify_password(payload.password, user.hashed_password if user else _DUMMY_HASH)
+    ok = matches and user is not None and user.is_active
     if not ok:
         _record_attempt(email)
         audit.record(db, actor=email, action="auth.login_failed", request=request)
