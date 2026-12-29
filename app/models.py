@@ -1139,6 +1139,28 @@ class ObservableSource(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class IntegrationOutbound(Base):
+    """What an integration that sends has already delivered."""
+    __tablename__ = "integration_outbound"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "reference", name="uq_integration_outbound"),
+        Index("ix_integration_outbound_observable", "observable_id"),
+        Index("ix_integration_outbound_tenant", "tenant_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    connection_id: Mapped[int] = mapped_column(ForeignKey("integration_connections.id", ondelete="CASCADE"))
+    observable_id: Mapped[int | None] = mapped_column(
+        ForeignKey("observables.id", ondelete="SET NULL"), nullable=True)
+    reference: Mapped[str] = mapped_column(String(60))
+    type: Mapped[str] = mapped_column(String(20))
+    value: Mapped[str] = mapped_column(String(2048))
+    state: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PhishingAnalysis(Base):
     """One content-based analysis of a suspicious page (append-only)."""
     __tablename__ = "phishing_analysis"

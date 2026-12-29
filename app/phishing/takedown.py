@@ -1,7 +1,6 @@
 """Takedown rules: abuse contacts, notice text and status lifecycle (pure logic)."""
 from __future__ import annotations
 
-import ipaddress
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -30,20 +29,6 @@ def as_utc(value: datetime | None) -> datetime | None:
 
 
 # ---------- abuse contacts (RDAP) ----------
-def rdap_urls(host: str, ip: str) -> list[tuple[str, str]]:
-    """(kind, url) lookups. Domain candidates go from the full host up to two labels."""
-    out: list[tuple[str, str]] = []
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        labels = host.split(".")
-        for i in range(max(0, len(labels) - 4), max(1, len(labels) - 1)):
-            out.append(("registrar", "https://rdap.org/domain/" + ".".join(labels[i:])))
-    if ip:
-        out.append(("hosting", f"https://rdap.org/ip/{ip}"))
-    return out
-
-
 def abuse_emails(document) -> list[str]:
     """Emails of entities whose RDAP role is ``abuse``, at any nesting level."""
     found: list[str] = []

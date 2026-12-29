@@ -2,7 +2,7 @@
 
 A scan looks for domains that imitate a brand. **Quick scan** and **Deep scan**
 run on demand in every edition. **Monitoring** repeats the deep scan every 6, 12
-or 24 hours and needs Enterprise 0.15.0 with `feeds.realtime` in the license.
+or 24 hours and needs Enterprise 0.14.0 or later with `feeds.realtime` in the license.
 
 ## What a scan checks
 

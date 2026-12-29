@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import config, enterprise_adapter, features, integrations
-from app.auth import current_tenant_id, require_viewer
+from app.auth import current_tenant_id, get_principal, require_viewer
 from app.bootstrap import ensure_operator
 from app.database import engine, get_db
 from app.models import Brand, BrandFinding, Observable, User
@@ -117,6 +117,13 @@ app.include_router(license_routes.router)
 @app.get("/health", tags=["meta"])
 def health():
     return {"status": "ok", "service": "threatforge", "version": config.APP_VERSION}
+
+
+@app.get("/version", tags=["meta"])
+def version(_=Depends(get_principal)):
+    """What is running, for the footer. ``enterprise`` is empty in Community."""
+    return {"community": config.APP_VERSION,
+            "enterprise": enterprise_adapter.get_enterprise_status().get("enterprise_version") or ""}
 
 
 @app.get("/stats", tags=["meta"])

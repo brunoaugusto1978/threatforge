@@ -128,8 +128,21 @@ async function logout() {
 function showOnly(id) {
   ["login", "createAdmin", "invite", "wizard", "operator", "app"].forEach(s =>
     $("#" + s).classList.toggle("hidden", s !== id));
+  loadVersion(id === "app" || id === "operator");
   if (id === "app" || id === "operator") loadLicenseNotice();
   else $("#licenseNotice").classList.add("hidden");
+}
+
+// Which version is running. The Enterprise version is shown only after signing in.
+async function loadVersion(signedIn) {
+  let text = "";
+  try {
+    if (signedIn) {
+      const v = await api("GET", "/version");
+      text = `ThreatForge Community ${v.community}${v.enterprise ? ` · Enterprise ${v.enterprise}` : ""}`;
+    } else text = `ThreatForge ${(await api("GET", "/health")).version}`;
+  } catch (_) { /* the version is never worth an error message */ }
+  $("#appVersion").textContent = text;
 }
 
 function licenseNoticeText(n) {
@@ -1541,7 +1554,7 @@ function iocOrigins(sources) {
   if (!sources.length) return "";
   return `<div style="margin-top:12px"><b>Origin</b>${sources.map(s => { const d = s.data || {}; return `<div class="factor">
     <b>${esc(String(s.source).toUpperCase())}</b> ${esc(d.event_title || "")} <span class="muted">${esc(d.organization || "")} · ${esc(d.event_date || "")}
-    ${d.type ? `· ${esc(d.type)} ` : ""}· threat level ${esc(d.threat_level || "undefined")}${(d.tags || []).length ? ` · ${esc(d.tags.join(", "))}` : ""}</span>
+    ${d.type ? `· ${esc(d.type)} ` : ""}${"score" in d ? `· score ${esc(d.score)}` : `· threat level ${esc(d.threat_level || "undefined")}`}${(d.tags || []).length ? ` · ${esc(d.tags.join(", "))}` : ""}</span>
     ${s.withdrawn_at ? `<div class="muted">No longer listed since ${_phWhen(s.withdrawn_at)}</div>` : ""}</div>`; }).join("")}
     <div class="muted" style="font-size:12px;margin-top:6px">Being listed by a source does not set the verdict.</div></div>`;
 }
@@ -1885,16 +1898,37 @@ async function takedownDetail(id) {
   try { takedownShow(await api("GET", `/phishing/takedowns/${id}`)); } catch (e) { toast(e.message, true); }
 }
 
+// Offline from one place is not the same as removed.
+const _TD_PROOF = { registry: "the registry suspended the domain", dns: "the name no longer exists in public DNS",
+  probes: "other countries cannot open it" };
+function tdProof(h) {
+  const missing = (h.not_checked || []).length ? ` Could not check: ${esc(h.not_checked.join(", "))}.` : "";
+  if ((h.elsewhere || []).length) return `Not removed: it still answers in ${esc(h.elsewhere.map(x => x === "dns" ? "public DNS" : x).join(", "))}.${missing}`;
+  if ((h.confirmed_by || []).length) return `Confirmed: ${h.confirmed_by.map(x => esc(_TD_PROOF[x] || x)).join("; ")}.${missing}`;
+  return `Offline as seen from one place only. The page may be hiding from this server.${missing}`;
+}
+
+async function takedownContacts(id) {
+  toast("Asking the registries…");
+  try { takedownShow(await api("POST", `/phishing/takedowns/${id}/contacts`)); } catch (e) { toast(e.message, true); }
+}
+
 function takedownShow(t) {
   const live = ["draft", "notified", "reappeared"].includes(t.status);
+  const asked = (t.history || []).filter(h => h.contacts_failed).pop();
+  const failed = (asked && asked.contacts_failed) || [];
+  const last = (t.history || []).filter(h => h.kind === "check").pop();
   const contacts = (t.contacts || []).map(c => `<code>${esc(c.email)}</code> <span class="muted">(${esc(c.kind)})</span>`).join(" · ")
-    || '<span class="muted">No abuse address is published. Look for a report form at the hosting provider.</span>';
+    || (failed.length ? "" : '<span class="muted">No abuse address is published. Look for a report form at the hosting provider.</span>');
   const history = (t.history || []).slice().reverse().map(h => `<div class="factor">${_phWhen(h.at)} · ${esc(h.kind)}
     ${esc(h.outcome || h.status || "")} ${esc(h.note || h.reason || "")} <span class="muted">${esc(h.actor)}${h.collected_from ? ` · seen from ${esc(h.collected_from)}` : ""}</span>
+    ${h.confirmed_by ? `<div class="muted">${tdProof(h)}</div>` : ""}
     ${(h.redirects || []).length ? `<div class="muted">redirects: ${h.redirects.map(r => esc(defang(r.url))).join(" → ")} → ${esc(defang(h.final_url))}</div>` : ""}</div>`).join("");
   $("#phDetail").innerHTML = `<div class="panel"><b>Takedown #${esc(t.id)} — ${esc(defang(t.host))}</b>
     <div style="margin:8px 0">${_phPill(_TD_STATUS, t.status)} ${t.monitor_until ? `<span class="muted">monitored until ${_phWhen(t.monitor_until)}</span>` : ""}</div>
-    <div>Abuse contacts: ${contacts}</div>
+    ${last && ["removed", "closed"].includes(t.status) && last.outcome === "offline" ? `<div class="muted">${tdProof(last)}</div>` : ""}
+    <div>Abuse contacts: ${contacts}${failed.length ? ` <span class="err">Could not ask: ${esc(failed.join(", "))}.</span>` : ""}
+      ${can("analyst") && !["closed", "cancelled"].includes(t.status) ? actBtn("tdContacts", t.id, "Look up again") : ""}</div>
     <label for="tdSubject">Subject</label><input id="tdSubject" readonly style="width:100%" value="${esc(t.notice_subject).replace(/"/g, "&quot;")}">
     <label for="tdBody">Notice</label><textarea id="tdBody" readonly rows="14" style="width:100%">${esc(t.notice_body)}</textarea>
     <div class="muted" style="font-size:12px;margin-top:6px">ThreatForge does not send this notice. Review it, add your
@@ -2667,6 +2701,7 @@ const ACTIONS = {
   whRetry: (id, btn) => webhookAct("POST", `${btn.dataset.wh}/deliveries/${id}/retry`, null, "Event queued again", btn.dataset.wh),
   whCopySecret: () => webhookCopySecret(),
   tdRecheck: (id) => takedownRecheck(id),
+  tdContacts: (id) => takedownContacts(id),
   tdNotified: (id) => takedownStatus(id, "notified"),
   tdClose: (id) => takedownStatus(id, "closed"),
   tdCancel: (id) => takedownStatus(id, "cancelled"),
@@ -2822,21 +2857,26 @@ async function viewIntegrations() {
   }</div>`;
 }
 
-const _INTG_ERRORS = { access_denied: "The server refused the API key.", not_a_misp_server: "The address did not answer as a MISP server.",
+const _INTG_ERRORS = { access_denied: "The server refused the key, or its user has no permission.",
+  not_an_opencti_server: "The address did not answer as an OpenCTI server.", endpoint_not_found: "The address does not exist on the server.",
+  delivery_refused: "The server refused the content.", not_a_misp_server: "The address did not answer as a MISP server.",
   dns_failure: "The server name was not found.", address_not_allowed: "Internal address. The server operator must allow this network.",
   certificate_invalid: "The certificate is not trusted.", connection_failed: "The server did not accept the connection.",
   timeout: "The server took too long to answer.", ioc_limit_reached: "The indicator limit of this tenant was reached." };
 const _SKIP_LABEL = { warninglist: "known false positives", unsupported_type: "types not imported", invalid_value: "invalid values",
-  not_for_detection: "not for detection", without_reference: "without reference" };
+  not_for_detection: "not for detection", low_score: "below the minimum score", no_longer_valid: "no longer valid",
+  combined_pattern: "conditions that only work together", without_reference: "without reference" };
 
 function integrationStatus(link) {
-  if (!link.ready) return '<div class="muted" style="font-size:13px">Saved without a usable API key. Open Configure and enter it.</div>';
+  if (!link.ready) return '<div class="muted" style="font-size:13px">Saved without a usable key. Open Configure and enter it.</div>';
   const s = link.sync || {}, r = s.result;
   const lines = [];
   if (s.error_code) lines.push(`<div class="err">${esc(_INTG_ERRORS[s.error_code] || `Synchronization failed (${s.error_code}).`)} ThreatForge will try again.</div>`);
-  if (s.running) lines.push(`<div>Synchronizing: ${esc(s.read)} read</div>`);
-  lines.push(s.last_success_at ? `<div>Last synchronization: ${_phWhen(s.last_success_at)}</div>` : '<div class="muted">Not synchronized yet.</div>');
-  if (r && r.full && !r.read) {
+  const sends = Boolean((link.config || {}).endpoint_url);
+  if (s.running) lines.push(`<div>${sends ? `Sending: ${esc(s.read)} sent` : `Synchronizing: ${esc(s.read)} read`}</div>`);
+  lines.push(s.last_success_at ? `<div>Last ${sends ? "delivery" : "synchronization"}: ${_phWhen(s.last_success_at)}</div>` : '<div class="muted">Not synchronized yet.</div>');
+  if (r && "sent" in r) lines.push(`<div class="muted">${esc(r.sent)} sent · ${esc(r.revoked)} revoked in the last delivery · ${esc(r.total)} active on the other side</div>`);
+  else if (r && r.full && !r.read) {
     const tags = (link.config || {}).tags || [];
     lines.push(`<div class="muted">Nothing was found on the server.${tags.length ? ` Only attributes tagged ${esc(tags.join(", "))} are imported.` : ""}</div>`);
   } else if (r) {
@@ -3176,11 +3216,15 @@ function _intgRenderInput(fieldName, schema, currentValue, required) {
   return `${label}${desc}${input}`;
 }
 
+const _INTG_SECRET_HELP = { token: "Sent as Authorization: Bearer. Leave blank if the address does not ask for one.",
+  secret: "Signs each delivery with HMAC-SHA256, as in the webhooks. Optional.",
+  api_token: "Token of an OpenCTI user that only reads.", api_key: "Use a read-only key." };
+
 function _intgRenderSecret(fieldName, required, alreadyOnFile) {
   const label = `<label style="margin-top:12px">${esc(fieldName)}${required ? ' <span style="color:var(--red)">*</span>' : ""}</label>`;
   const hint = alreadyOnFile
     ? `<div class="muted" style="font-size:12px;margin-top:2px">A secret is already on file. Leave blank to keep it unchanged.</div>`
-    : `<div class="muted" style="font-size:12px;margin-top:2px">Never displayed after saving.</div>`;
+    : `<div class="muted" style="font-size:12px;margin-top:2px">${esc(_INTG_SECRET_HELP[fieldName] || "")} Never displayed after saving.</div>`;
   const ph = alreadyOnFile ? "•••••••• (on file)" : "";
   return `${label}${hint}<input type="password" autocomplete="off" data-intg-secret="${esc(fieldName)}" placeholder="${esc(ph)}" value="" style="width:100%">`;
 }

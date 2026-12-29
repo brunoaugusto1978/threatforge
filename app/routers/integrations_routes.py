@@ -41,6 +41,7 @@ mode cannot manage external connector credentials. Cross-tenant/unknown -> 404.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import ValidationError
@@ -52,7 +53,7 @@ from app.auth import Principal, current_tenant_id, require_admin, require_viewer
 from app.database import get_db
 from app.alerting.sender import SendError
 from app.integrations import sync, transport
-from app.integrations.schemas import SecretSpec, secrets_spec_for
+from app.integrations.schemas import SecretSpec, address_field, secrets_spec_for
 from app.models import IntegrationConnection, utcnow
 
 router = APIRouter(prefix="/integrations", tags=["integrations"],
@@ -319,6 +320,18 @@ def get_connection(name: str, request: Request,
     return _view(db, row, d)
 
 
+def _same_server(db: Session, tid: int, name: str, address: str) -> str | None:
+    """Another integration of this tenant, in the opposite direction, with the same host."""
+    sends = hasattr(integrations.get_connector(name), "push")
+    for row in db.scalars(select(IntegrationConnection).where(
+            IntegrationConnection.tenant_id == tid, IntegrationConnection.name != name)):
+        if integrations.has_connector(row.name) and sends != hasattr(integrations.get_connector(row.name), "push"):
+            theirs = str((row.config_json or {}).get(address_field(row.name)) or "")
+            if theirs and urlsplit(theirs).hostname == urlsplit(address).hostname:
+                return integrations.get_descriptor(row.name).title
+    return None
+
+
 def _view(db: Session, row: IntegrationConnection, d) -> dict:
     out = _serialize(row, descriptor=d)
     if not integrations.has_connector(d.name):
@@ -347,7 +360,8 @@ def _configure_connector(db, principal, tid, request, d, existing, payload: dict
         raise refuse("The certificate is always verified. Ask the server operator to add the internal CA.")
     try:
         cfg = d.config_schema(**{k: v for k, v in given.items() if k in d.config_schema.model_fields}).model_dump()
-        cfg["base_url"] = transport.check(cfg["base_url"].strip())
+        address = address_field(d.name)
+        cfg[address] = transport.check(cfg[address].strip(), exact=address == "endpoint_url")
     except ValidationError as exc:
         fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
         raise refuse(f"Invalid value: {', '.join(fields)}.") from None
@@ -355,7 +369,11 @@ def _configure_connector(db, principal, tid, request, d, existing, payload: dict
         raise refuse(f"This address cannot be used ({exc.code}).") from None
     old = dict(existing.config_json or {}) if existing is not None else {}
     state = sync.state_of(db, existing) if existing is not None else None
-    moved = old.get("base_url") != cfg["base_url"]
+    moved = old.get(address) != cfg[address]
+    other = _same_server(db, tid, d.name, cfg[address])
+    if other:
+        raise refuse(f"This server is already connected to ThreatForge ({other}). "
+                     "Importing from and sending to the same server would mix the origins.")
     # A stored key is never sent to a new address: it has to be typed again.
     if any(n not in secrets for n in names.required) and (moved or not sync.has_secrets(state, names.required)):
         raise refuse("Enter the API key. It is required for a new address." if state is not None
@@ -363,13 +381,16 @@ def _configure_connector(db, principal, tid, request, d, existing, payload: dict
     row = existing or IntegrationConnection(tenant_id=tid, name=d.name, enabled=True, config_json={},
                                             secrets_metadata={})
     row.config_json, row.enabled, row.updated_at = cfg, True, utcnow()
-    row.secrets_metadata = {n: {"present": True, "masked": "***"}
-                            for n in {*secrets, *((state.secret_refs or {}) if state else {})}}
+    kept = (state.secret_refs or {}) if state and not moved else {}
+    row.secrets_metadata = {n: {"present": True, "masked": "***"} for n in {*secrets, *kept}}
+    # What decides which data is exchanged. The interval does not.
+    scope = {"tags", "min_score", "only_detection", "format"}
     try:
         if existing is None:
             db.add(row)
         db.flush()
-        sync.save(db, row, secrets=secrets, restart=moved or old.get("tags") != cfg.get("tags"))
+        sync.save(db, row, secrets=secrets, moved=moved,
+                  restart=moved or any(old.get(k) != cfg.get(k) for k in scope))
         db.commit()
     except vault.VaultError as exc:
         raise refuse(f"The secret vault is not available ({exc.code}).", 503) from None
@@ -523,7 +544,7 @@ def test_integration(name: str, request: Request, payload: dict = Body(default={
                 "message": "This integration is not available in this version. No data is exchanged."}
     try:
         found = integrations.get_connector(name).test(
-            transport.client(row.config_json["base_url"], timeout=20.0), dict(row.config_json),
+            transport.client(row.config_json[address_field(name)], timeout=20.0), dict(row.config_json),
             sync.load_secrets(db, sync.state_of(db, row)))
     except Exception as exc:  # the answer carries a stable code, never the server's text
         code = sync.error_code(exc)
