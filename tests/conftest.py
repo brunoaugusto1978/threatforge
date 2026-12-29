@@ -25,9 +25,22 @@ harmless — the next `fresh_app` will purge them again on its own setup.
 """
 from __future__ import annotations
 
+import os
 import sys
 
+import dotenv
 import pytest
+
+# The suite must behave the same on a machine that runs a real installation. Without
+# this, `app.config` reads its .env and the tests send real e-mails and alerts.
+dotenv.load_dotenv = lambda *args, **kwargs: False
+for _name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_TO",
+              "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ALERT_WEBHOOK_URL",
+              "ABUSECH_API_KEY", "THREATFORGE_GLOBALPING_TOKEN"):
+    os.environ.pop(_name, None)
+# The same values as the CI, for the modules imported before any fixture.
+os.environ.setdefault("API_KEY", "ci-api-key-change-me")
+os.environ.setdefault("JWT_SECRET", "ci-jwt-secret-change-me")
 
 
 def _pw(label: str) -> str:
