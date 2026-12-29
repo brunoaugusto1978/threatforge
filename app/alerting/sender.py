@@ -30,6 +30,7 @@ TIMEOUT = 10.0
 MAX_URL = 2048
 PUBLIC_PORTS = (443, 8443)
 RETRY_STATUS = frozenset({408, 425, 429})
+WEBHOOK_NETWORKS, WEBHOOK_CA = "THREATFORGE_WEBHOOK_ALLOWED_NETWORKS", "THREATFORGE_WEBHOOK_CA_FILE"
 
 
 class SendError(Exception):
@@ -55,9 +56,9 @@ class Destination:
         return host if self.port == (443 if self.scheme == "https" else 80) else f"{host}:{self.port}"
 
 
-def allowed_networks() -> list:
+def allowed_networks(env: str = WEBHOOK_NETWORKS) -> list:
     networks = []
-    for item in os.getenv("THREATFORGE_WEBHOOK_ALLOWED_NETWORKS", "").split(","):
+    for item in os.getenv(env, "").split(","):
         if item.strip():
             try:
                 networks.append(ipaddress.ip_network(item.strip(), strict=False))
@@ -107,7 +108,7 @@ def parse(url: str) -> Destination:
     return Destination(scheme, host, port or (443 if scheme == "https" else 80), path)
 
 
-def resolve(url: str, resolver=None) -> Destination:
+def resolve(url: str, resolver=None, networks_env: str = WEBHOOK_NETWORKS) -> Destination:
     """Parse, resolve and authorize a destination."""
     dest = parse(url)
     try:
@@ -123,7 +124,7 @@ def resolve(url: str, resolver=None) -> Destination:
         if dest.port not in PUBLIC_PORTS:
             raise SendError("port_not_allowed", permanent=True)
     else:
-        networks = allowed_networks()
+        networks = allowed_networks(networks_env)
         if not all(_is_internal_allowed(ip, networks) for ip in ips):
             raise SendError("address_not_allowed", permanent=True)
     ip = next((ip for ip in ips if ":" not in ip), ips[0])
@@ -139,10 +140,10 @@ def sign(secret: str, timestamp: int, delivery_id: str, body: bytes) -> str:
     return "v1=" + hmac.new(secret.encode(), message, hashlib.sha256).hexdigest()
 
 
-def _tls_context() -> ssl.SSLContext:
+def _tls_context(ca_env: str = WEBHOOK_CA) -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    extra = os.getenv("THREATFORGE_WEBHOOK_CA_FILE", "").strip()
+    extra = os.getenv(ca_env, "").strip()
     if extra:
         try:
             context.load_verify_locations(cafile=extra)
@@ -151,7 +152,7 @@ def _tls_context() -> ssl.SSLContext:
     return context
 
 
-def _connect(dest: Destination, timeout: float):
+def _connect(dest: Destination, timeout: float, ca_env: str = WEBHOOK_CA):
     try:
         sock = socket.create_connection((dest.ip, dest.port), timeout=timeout)
     except TimeoutError:
@@ -161,7 +162,7 @@ def _connect(dest: Destination, timeout: float):
     if dest.scheme != "https":
         return sock
     try:
-        return _tls_context().wrap_socket(sock, server_hostname=dest.host)
+        return _tls_context(ca_env).wrap_socket(sock, server_hostname=dest.host)
     except SendError:
         sock.close()
         raise
@@ -176,14 +177,14 @@ def _connect(dest: Destination, timeout: float):
         raise SendError("tls_failure") from None
 
 
-def send(url: str, secret: str, event: dict, *, delivery_id: str, timeout: float = TIMEOUT,
-         resolver=None, connector=None, now: float | None = None) -> int:
-    """Deliver one event. Returns the 2xx status or raises :class:`SendError`."""
+def exchange(dest: Destination, method: str, headers: dict, body: bytes | None, *, timeout: float,
+             max_answer: int = 0, connector=None, ca_env: str = WEBHOOK_CA) -> tuple[int, bytes]:
+    """One request to an already authorized destination, bounded in time and size."""
     deadline = time.monotonic() + timeout
-    dest = resolve(url, resolver)
-    body = encode(event)
-    timestamp = int(time.time() if now is None else now)
-    sock = (connector or _connect)(dest, max(0.1, deadline - time.monotonic()))
+    if connector is None:
+        sock = _connect(dest, timeout, ca_env)
+    else:
+        sock = connector(dest, timeout)
     expired = threading.Event()
 
     def abort():
@@ -199,16 +200,12 @@ def send(url: str, secret: str, event: dict, *, delivery_id: str, timeout: float
     watchdog.start()
     conn = http.client.HTTPConnection(dest.host, dest.port)
     conn.sock = sock
+    answer = b""
     try:
-        conn.request("POST", dest.path, body=body, headers={
-            "Host": dest.netloc, "Content-Type": "application/json", "Connection": "close",
-            "User-Agent": "ThreatForge-Webhook/1",
-            "X-ThreatForge-Event": str(event.get("type", "")),
-            "X-ThreatForge-Delivery": delivery_id,
-            "X-ThreatForge-Timestamp": str(timestamp),
-            "X-ThreatForge-Signature": sign(secret, timestamp, delivery_id, body),
-        })
-        status = conn.getresponse().status  # the body is never read
+        conn.request(method, dest.path, body=body, headers={"Host": dest.netloc, "Connection": "close", **headers})
+        response = conn.getresponse()
+        if max_answer:
+            answer = response.read(max_answer + 1)
     except (OSError, http.client.HTTPException, ValueError) as exc:
         late = expired.is_set() or isinstance(exc, TimeoutError)
         raise SendError("timeout" if late else "invalid_response") from None
@@ -216,6 +213,26 @@ def send(url: str, secret: str, event: dict, *, delivery_id: str, timeout: float
         watchdog.cancel()
         conn.close()
         sock.close()
+    if expired.is_set():
+        raise SendError("timeout")
+    if len(answer) > max_answer:
+        raise SendError("answer_too_large")
+    return response.status, answer
+
+
+def send(url: str, secret: str, event: dict, *, delivery_id: str, timeout: float = TIMEOUT,
+         resolver=None, connector=None, now: float | None = None) -> int:
+    """Deliver one event. Returns the 2xx status or raises :class:`SendError`."""
+    dest = resolve(url, resolver)
+    body = encode(event)
+    timestamp = int(time.time() if now is None else now)
+    status, _ = exchange(dest, "POST", {
+        "Content-Type": "application/json", "User-Agent": "ThreatForge-Webhook/1",
+        "X-ThreatForge-Event": str(event.get("type", "")),
+        "X-ThreatForge-Delivery": delivery_id,
+        "X-ThreatForge-Timestamp": str(timestamp),
+        "X-ThreatForge-Signature": sign(secret, timestamp, delivery_id, body),
+    }, body, timeout=timeout, connector=connector)  # the answer body is never read
     if 200 <= status < 300:
         return status
     if 300 <= status < 400:

@@ -14,9 +14,35 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 - Automated dark/deep-web feeds and real-time collection.
 - k-anonymity breach enrichment.
-- Production MISP/OpenCTI transport.
+- Sending indicators to MISP, and OpenCTI transport.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
+
+## [0.13.0] — 2026-12-29 — MISP Import
+
+### Added
+
+- MISP import with the Enterprise 0.13.0 connector: connection test, scheduled
+  and manual synchronization, progress and results on the Integrations screen,
+  and an `integration-worker` service. The API key is kept in the encrypted vault.
+- Origin of each indicator: event, organization, tags and threat level. It is
+  evidence and does not change the verdict. Indicators that leave the source are
+  marked, not deleted. Migration `20261229_02_intsync`.
+- Search, origin filter and paging on the IOCs screen. IPv6 indicators.
+- `DELETE /integrations/{name}/connections` removes a connection and its key.
+
+### Changed
+
+- OpenCTI and Generic are shown as planned. Their test and synchronization no
+  longer answer `ready` and `queued`, because no data was exchanged.
+- The Dashboard counts an integration as connected only after a successful
+  synchronization.
+- MISP options that had no effect were removed: `verify_tls` and `direction`.
+  Certificates are always verified. Saved MISP connections need the key again.
+
+### Security
+
+- Quotes are now escaped in values shown inside HTML attributes.
 
 ## [0.12.2] — 2026-12-29 — Signed Webhooks
 

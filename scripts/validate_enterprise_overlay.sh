@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 COMMUNITY_DIR="${1:-$HOME/threatforge}"
-IMAGE="threatforge-enterprise-api:0.12.2-local"
+IMAGE="threatforge-enterprise-api:0.13.0-local"
 
 cd "$COMMUNITY_DIR"
 
@@ -53,10 +53,10 @@ expected = {
 status = enterprise_adapter.get_enterprise_status()
 features = set(status.get("features") or [])
 
-assert config.APP_VERSION == "0.12.2", config.APP_VERSION
+assert config.APP_VERSION == "0.13.0", config.APP_VERSION
 assert config.EDITION == "enterprise", config.EDITION
 assert importlib.util.find_spec("threatforge_enterprise") is not None
-assert importlib.metadata.version("threatforge-enterprise") == "0.12.1"
+assert importlib.metadata.version("threatforge-enterprise") == "0.13.0"
 assert status.get("available") is True, status
 assert status.get("valid") is True, status
 assert expected <= features, sorted(features)

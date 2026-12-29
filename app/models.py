@@ -5,6 +5,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
@@ -1070,6 +1071,51 @@ class VaultSecret(Base):
     key_id: Mapped[str] = mapped_column(String(16))
     sealed: Mapped[bytes] = mapped_column(LargeBinary)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IntegrationSync(Base):
+    """Schedule, progress and vault references of one integration connection."""
+    __tablename__ = "integration_sync"
+    __table_args__ = (Index("ix_integration_sync_next", "next_run_at"),)
+
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_connections.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    secret_refs: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Current run: {run, since, page, newest, full, started, last_first, counts}
+    progress: Mapped[dict] = mapped_column(JSON, default=dict)
+    cursor: Mapped[int] = mapped_column(BigInteger, default=0)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_full_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class ObservableSource(Base):
+    """Where an indicator came from. Evidence only: it never sets the verdict."""
+    __tablename__ = "observable_source"
+    __table_args__ = (
+        UniqueConstraint("connection_id", "external_id", "observable_id", name="uq_observable_source"),
+        Index("ix_observable_source_observable", "observable_id"),
+        Index("ix_observable_source_event", "connection_id", "event_ref"),
+        Index("ix_observable_source_tenant", "tenant_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    connection_id: Mapped[int] = mapped_column(ForeignKey("integration_connections.id", ondelete="CASCADE"))
+    observable_id: Mapped[int] = mapped_column(ForeignKey("observables.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(60))
+    external_id: Mapped[str] = mapped_column(String(80))
+    event_ref: Mapped[str] = mapped_column(String(80))
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    seen_run: Mapped[str] = mapped_column(String(32))
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class PhishingAnalysis(Base):

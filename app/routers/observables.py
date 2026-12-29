@@ -11,8 +11,9 @@ from app.connectors.cisa_kev import CisaKevConnector
 from app.connectors.epss import EpssConnector
 from app.connectors.urlhaus import UrlhausConnector
 from app.database import get_db
-from app.models import Enrichment, Observable
-from app.schemas import ObservableCreate, ObservableDetail, ObservableOut, validate_observable
+from app.models import Enrichment, Observable, ObservableSource
+from app.schemas import (ObservableCreate, ObservableDetail, ObservableOut, ObservableSourceOut,
+                         validate_observable)
 from app.scoring import compute_score
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,8 @@ def create_observable(payload: ObservableCreate, db: Session = Depends(get_db),
 def list_observables(
     type: str | None = None,
     verdict: str | None = None,
+    q: str | None = None,
+    source: str | None = None,
     limit: int = 100,
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -87,6 +90,12 @@ def list_observables(
         stmt = stmt.where(Observable.type == type)
     if verdict:
         stmt = stmt.where(Observable.verdict == verdict)
+    if q and q.strip():
+        stmt = stmt.where(Observable.value.icontains(q.strip()[:200], autoescape=True))
+    if source:
+        stmt = stmt.where(Observable.id.in_(select(ObservableSource.observable_id).where(
+            ObservableSource.tenant_id == tid, ObservableSource.source == source,
+            ObservableSource.withdrawn_at.is_(None))))
     stmt = stmt.limit(min(limit, 500)).offset(max(offset, 0))
     return list(db.scalars(stmt))
 
@@ -102,7 +111,12 @@ def _get_owned(db: Session, observable_id: int, tid: int) -> Observable:
 @router.get("/{observable_id}", response_model=ObservableDetail)
 def get_observable(observable_id: int, db: Session = Depends(get_db),
                    tid: int = Depends(current_tenant_id)):
-    return _get_owned(db, observable_id, tid)
+    obs = _get_owned(db, observable_id, tid)
+    out = ObservableDetail.model_validate(obs)
+    out.sources = [ObservableSourceOut.model_validate(s, from_attributes=True) for s in db.scalars(
+        select(ObservableSource).where(ObservableSource.tenant_id == tid, ObservableSource.observable_id == obs.id)
+        .order_by(ObservableSource.id.desc()).limit(50))]
+    return out
 
 
 @router.post("/{observable_id}/enrich", response_model=ObservableDetail,

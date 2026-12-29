@@ -71,7 +71,7 @@ function el(tag, attrs = {}, ...children) {
 function esc(s) {
   const div = document.createElement("div");
   div.textContent = String(s == null ? "" : s);
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");  // also safe inside attributes
 }
 function defang(s) { return String(s || "").replace(/\./g, "[.]").replace(/^http/, "hxxp"); }
 
@@ -745,7 +745,7 @@ function renderDashboardMetricSummary(o, metric) {
     },
     integrations_connected: {
       title: "Connected integrations", value: s.integrations_connected || 0,
-      description: "Configured integration or collection surfaces currently connected for this tenant.",
+      description: "Integrations and collection sources that already exchanged data for this tenant.",
       rows: [["Catalog entries", s.integrations_catalog_total || 0], ["Connected", s.integrations_connected || 0]],
       action: "Manage integrations",
     },
@@ -1472,15 +1472,23 @@ async function viewIocs() {
     ));
     m.append(p);
   }
-  m.append(el("div", { class: "panel", id: "iocList" }, "loading…"));
+  const find = el("div", { class: "row", style: "margin-bottom:10px" },
+    field("Search", inputEl("iocSearch", "part of the value")),
+    field("Origin", selectKV("iocSource", [["misp", "MISP"]], "Any")),
+    el("button", { class: "ghost", onclick: () => loadIocs() }, "Apply"));
+  m.append(find, el("div", { class: "panel", id: "iocList" }, "loading…"));
+  $("#iocSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") loadIocs(); });
   await loadIocs();
 }
 
-async function loadIocs() {
+async function loadIocs(offset = 0) {
   try {
-    const items = await api("GET", "/observables?limit=200");
+    const query = new URLSearchParams({ limit: "200", offset: String(offset) });
+    if ($("#iocSearch") && $("#iocSearch").value.trim()) query.set("q", $("#iocSearch").value.trim());
+    if ($("#iocSource") && $("#iocSource").value) query.set("source", $("#iocSource").value);
+    const items = await api("GET", `/observables?${query}`);
     const box = $("#iocList");
-    if (!items.length) { box.innerHTML = '<span class="muted">Nenhum IOC ainda.</span>'; return; }
+    if (!items.length) { box.innerHTML = `<span class="muted">${offset ? "No more indicators." : "No indicators found."}</span>${offset ? " " + actBtn("iocPage", 0, "First page") : ""}`; return; }
     const rows = items.map(o => `
       <tr>
         <td><code>${esc(o.type)}</code></td>
@@ -1490,7 +1498,8 @@ async function loadIocs() {
         <td>${can("analyst") ? actBtn("enrich", o.id, "Enrich") : ""}
             ${actBtn("iocDetail", o.id, "Details")}</td>
       </tr>`).join("");
-    box.innerHTML = `<table><thead><tr><th>Type</th><th>Value</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="iocDetail"></div>`;
+    box.innerHTML = `<table><thead><tr><th>Type</th><th>Value</th><th>Score</th><th>Verdict</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="row" style="margin-top:10px">${offset ? actBtn("iocPage", Math.max(0, offset - 200), "Previous") : ""}${items.length === 200 ? actBtn("iocPage", offset + 200, "Next") : ""}</div><div id="iocDetail"></div>`;
   } catch (e) { $("#iocList").textContent = e.message; }
 }
 
@@ -1523,8 +1532,18 @@ async function iocDetail(id) {
       `<div class="factor"><b>+${esc(f.points)}</b> ${esc(f.reason)} <span class="muted">(${esc(f.source)})</span></div>`).join("") || '<span class="muted">No scoring factors yet. Enrich the IOC.</span>';
     $("#iocDetail").innerHTML = `<div class="panel" style="margin-top:14px">
       <b>${esc(o.value)}</b> — ${verdictCell(o.verdict)} score ${o.score}/100
-      <div style="margin-top:8px">${factors}</div></div>`;
+      <div style="margin-top:8px">${factors}</div>${iocOrigins(o.sources || [])}</div>`;
+    $("#iocDetail").scrollIntoView({ block: "nearest" });
   } catch (e) { toast(e.message, true); }
+}
+// Origin is evidence for the analyst. It does not add points to the score.
+function iocOrigins(sources) {
+  if (!sources.length) return "";
+  return `<div style="margin-top:12px"><b>Origin</b>${sources.map(s => { const d = s.data || {}; return `<div class="factor">
+    <b>${esc(String(s.source).toUpperCase())}</b> ${esc(d.event_title || "")} <span class="muted">${esc(d.organization || "")} · ${esc(d.event_date || "")}
+    · threat level ${esc(d.threat_level || "undefined")}${(d.tags || []).length ? ` · ${esc(d.tags.join(", "))}` : ""}</span>
+    ${s.withdrawn_at ? `<div class="muted">No longer listed since ${_phWhen(s.withdrawn_at)}</div>` : ""}</div>`; }).join("")}
+    <div class="muted" style="font-size:12px;margin-top:6px">Being listed by a source does not set the verdict.</div></div>`;
 }
 async function syncFeeds() {
   toast("Syncing KEV...");
@@ -2550,6 +2569,9 @@ async function doChangePassword() {
 const ACTIONS = {
   enrich: (id) => enrich(id),
   iocDetail: (id) => iocDetail(id),
+  iocPage: (offset) => loadIocs(offset),
+  intgSync: (_id, btn) => integrationSync(btn.dataset.name),
+  intgRemove: (_id, btn) => integrationRemove(btn.dataset.name, btn.dataset.title),
   phishAnalyze: () => phishAnalyze(),
   phishDetail: (id) => phishDetail(id),
   phishTakedown: (id) => phishTakedown(id),
@@ -2686,30 +2708,73 @@ async function viewIntegrations() {
   ];
   if (!items.length) { $("#intgList").innerHTML = '<span class="muted">No integrations available.</span>'; return; }
   const canConfig = can("admin");
+  const links = {};
+  await Promise.all(items.filter(x => x.available && x.enabled).map(async x => {
+    try { links[x.name] = await api("GET", `/integrations/${x.name}/connections`); } catch (_) { /* shown as not configured */ }
+  }));
   $("#intgList").innerHTML = `<div class="cards" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${
     items.map(it => {
       const locked = it.premium && !it.enabled;
-      const badge = locked
+      const missing = it.surface === "integration" && (it.planned || (!locked && !it.available));
+      const badge = missing
+        ? `<span class="muted" style="border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:12px">${it.planned ? "Planned" : "Not available in this version"}</span>`
+        : locked
         ? '<span class="muted" title="ThreatForge Enterprise" style="border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:12px">Enterprise 🔒</span>'
         : '<span class="muted" style="border:1px solid var(--line);border-radius:10px;padding:1px 8px;font-size:12px">Available</span>';
       const caps = (it.capabilities || []).map(c => `<code style="font-size:11px;background:var(--panel2);border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin:0 4px 4px 0;display:inline-block">${esc(c)}</code>`).join("");
       let btn;
-      if (!canConfig) btn = '<span class="muted" style="font-size:12px">Admin only</span>';
+      if (missing) btn = '<span class="muted" style="font-size:12px">No data is exchanged yet.</span>';
+      else if (!canConfig) btn = '<span class="muted" style="font-size:12px">Admin only</span>';
       else if (it.surface === "collection") {
         btn = `<button class="sm ghost" data-action="telegramManage" data-locked="${locked ? "1" : "0"}">${locked ? "Manage (Enterprise)" : "Manage sources"}</button>`;
       } else {
         btn = `<button class="sm ghost" data-action="integrationConfigure" data-name="${esc(it.name)}" data-locked="${locked ? "1" : "0"}">${locked ? "Configure (Enterprise)" : "Configure"}</button>`;
+        if (links[it.name]) btn += ` ${links[it.name].ready ? `<button class="sm ghost" data-action="intgSync" data-name="${esc(it.name)}">Sync now</button>` : ""}
+          <button class="sm ghost" data-action="intgRemove" data-name="${esc(it.name)}" data-title="${esc(it.title)}">Disconnect</button>`;
       }
       return `<div class="panel" style="display:flex;flex-direction:column;gap:8px">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <b>${esc(it.title)}</b>${badge}
         </div>
         <div class="muted" style="font-size:13px">${esc(it.description || "")}</div>
-        <div>${caps}</div>
-        <div style="margin-top:auto">${btn}</div>
+        <div>${caps}</div>${links[it.name] ? integrationStatus(links[it.name]) : ""}
+        <div class="row" style="margin-top:auto;gap:6px">${btn}</div>
       </div>`;
     }).join("")
   }</div>`;
+}
+
+const _INTG_ERRORS = { access_denied: "The server refused the API key.", not_a_misp_server: "The address did not answer as a MISP server.",
+  dns_failure: "The server name was not found.", address_not_allowed: "Internal address. The server operator must allow this network.",
+  certificate_invalid: "The certificate is not trusted.", connection_failed: "The server did not accept the connection.",
+  timeout: "The server took too long to answer.", ioc_limit_reached: "The indicator limit of this tenant was reached." };
+const _SKIP_LABEL = { warninglist: "known false positives", unsupported_type: "types not imported", invalid_value: "invalid values",
+  not_for_detection: "not for detection", without_reference: "without reference" };
+
+function integrationStatus(link) {
+  if (!link.ready) return '<div class="muted" style="font-size:13px">Saved without a usable API key. Open Configure and enter it.</div>';
+  const s = link.sync || {}, r = s.result;
+  const lines = [];
+  if (s.error_code) lines.push(`<div class="err">${esc(_INTG_ERRORS[s.error_code] || `Synchronization failed (${s.error_code}).`)} ThreatForge will try again.</div>`);
+  if (s.running) lines.push(`<div>Synchronizing: ${esc(s.read)} read</div>`);
+  lines.push(s.last_success_at ? `<div>Last synchronization: ${_phWhen(s.last_success_at)}</div>` : '<div class="muted">Not synchronized yet.</div>');
+  if (r) {
+    const skipped = Object.entries(r.skipped || {}).map(([k, n]) => `${n} ${_SKIP_LABEL[k] || k}`).join(", ");
+    lines.push(`<div class="muted">${esc(r.read)} read · ${esc(r.new_iocs)} new indicators · ${esc(r.withdrawn)} no longer listed${skipped ? ` · skipped: ${esc(skipped)}` : ""}</div>`);
+  }
+  return `<div style="font-size:13px">${lines.join("")}</div>`;
+}
+async function integrationSync(name) {
+  try {
+    const r = await api("POST", `/integrations/${name}/sync`);
+    toast(r.message, !r.accepted);
+    if (r.accepted) setTimeout(() => { if ($("#intgList") && !$("#intgModal") && !($("#whDetail") && $("#whDetail").innerHTML)) viewIntegrations(); }, 20000);
+  } catch (e) { toast(e.message, true); }
+}
+async function integrationRemove(name, title) {
+  if (!confirm(`Disconnect ${title}? The API key and the origin records are deleted. The indicators stay.`)) return;
+  try { await api("DELETE", `/integrations/${name}/connections`); toast(`${title} disconnected`); viewIntegrations(); }
+  catch (e) { toast(e.message, true); }
 }
 
 // ---------- signed webhooks ----------
@@ -2717,8 +2782,6 @@ let WEBHOOKS = { webhooks: [], events: {} };
 const _WH_STATUS = { pending: ["Waiting", "#555"], sending: ["Sending", "#555"], delivered: ["Delivered", "#2e7d32"],
   failed: ["Will retry", "#d9772e"], dead_letter: ["Not delivered", "#c0392b"] };
 const _whStatus = (d) => _phPill(_WH_STATUS, d.status) + (d.error_code ? ` <span class="muted">${esc(d.error_code)}</span>` : "");
-// esc() leaves quotes alone, so attribute values need this one
-const _attr = (v) => esc(v).replace(/"/g, "&quot;");
 
 async function webhookLoad(extra = "") {
   const box = $("#webhookPanel");
@@ -2745,12 +2808,12 @@ function webhookForm(id = 0) {
   const w = WEBHOOKS.webhooks.find(x => x.id === Number(id)) || { name: "", events: Object.keys(WEBHOOKS.events) };
   $("#whDetail").innerHTML = `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
     <b>${id ? "Edit webhook" : "Add webhook"}</b>
-    <label for="whName">Name</label><input id="whName" maxlength="80" style="width:100%" value="${_attr(w.name)}">
+    <label for="whName">Name</label><input id="whName" maxlength="80" style="width:100%" value="${esc(w.name)}">
     <label for="whUrl">HTTPS address</label><input id="whUrl" autocomplete="off" spellcheck="false" style="width:100%"
-      placeholder="${id ? `Leave empty to keep the current address on ${_attr(w.host)}` : "https://siem.example.com/hooks/threatforge"}">
+      placeholder="${id ? `Leave empty to keep the current address on ${esc(w.host)}` : "https://siem.example.com/hooks/threatforge"}">
     <div style="margin-top:10px">Events</div>
     ${Object.entries(WEBHOOKS.events).map(([k, label]) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0">
-      <input type="checkbox" class="whEvent" style="width:auto" value="${_attr(k)}" ${w.events.includes(k) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
+      <input type="checkbox" class="whEvent" style="width:auto" value="${esc(k)}" ${w.events.includes(k) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
     <div class="row" style="margin-top:12px">${actBtn("whSave", id || 0, "Save", "")}<button class="sm ghost" data-action="whCancel">Cancel</button></div></div>`;
   $("#whName").focus();
 }
@@ -2769,7 +2832,7 @@ async function webhookSave(id) {
 function webhookSecretBox(secret) {
   return `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px"><b>Signing secret</b>
     <div class="muted" style="margin:4px 0">Copy it to the receiving system now. It will not be shown again.</div>
-    <div class="row"><input id="whSecret" readonly style="flex:1;min-width:220px" value="${_attr(secret)}">
+    <div class="row"><input id="whSecret" readonly style="flex:1;min-width:220px" value="${esc(secret)}">
       <button class="sm" data-action="whCopySecret">Copy</button><button class="sm ghost" data-action="whCancel">Done</button></div></div>`;
 }
 
@@ -3099,7 +3162,7 @@ function _intgRenderModal(descriptor, current) {
     if (_intgIsSecretName(f)) {
       return _intgRenderSecret(f, required.has(f), Boolean(storedSecrets[f]));
     }
-    return _intgRenderInput(f, props[f] || {}, storedConfig[f], required.has(f));
+    return _intgRenderInput(f, props[f] || {}, storedConfig[f] ?? (props[f] || {}).default, required.has(f));
   }).join("");
 
   const allSecrets = [
@@ -3293,6 +3356,7 @@ async function integrationModalTest(name) {
     }
     if (!res.ok) { toast(`Error ${res.status}`, true); return; }
     const ok = data && data.status === "ready";
+    if (!ok && data.error_code) _intgSetError(_INTG_ERRORS[data.error_code] || data.message);
     toast(data.message || (ok ? "Connection ready." : "Configuration required."), !ok);
   } catch (e) {
     toast(e.message || "Test failed", true);

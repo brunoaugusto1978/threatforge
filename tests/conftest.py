@@ -73,6 +73,10 @@ def fresh_app(monkeypatch, tmp_path):
     # module body picks up the tmp DATABASE_URL when it constructs `engine`.
     from fastapi.testclient import TestClient
     from app.main import app
+    from app import integrations
+
+    # Same result with or without the private package installed in this environment.
+    integrations._IMPLS.clear()
 
     yield TestClient(app)
 

@@ -11,7 +11,7 @@ keeping the open-source supply-chain/SSRF surface at zero.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, Protocol, runtime_checkable
+from typing import Protocol
 
 from app.features import EnterpriseFeatureRequired, Feature
 from app.integrations import schemas
@@ -26,17 +26,20 @@ class IntegrationDescriptor:
     config_schema: type
     premium: bool = True
     description: str = ""
+    planned: bool = False  # announced, but no connector exists yet
 
 
-@runtime_checkable
 class Connector(Protocol):
-    """Implemented in threatforge-enterprise; never in Community."""
+    """Implemented in threatforge-enterprise; never in Community.
 
-    def test_connection(self, cfg) -> dict: ...
+    ``http(method, path, headers, body) -> (status, parsed JSON)`` is supplied by
+    the host, already bound to the configured server (``app.integrations.transport``).
+    Failures raise an exception with a stable ``code`` attribute.
+    """
 
-    def pull(self, cfg, since=None) -> Iterable[dict]: ...
+    def test(self, http, config: dict, secrets: dict) -> dict: ...
 
-    def push(self, cfg, items) -> dict: ...
+    def page(self, http, config: dict, secrets: dict, *, since: int, page: int) -> dict: ...
 
 
 REGISTRY: dict[str, IntegrationDescriptor] = {}
@@ -80,18 +83,18 @@ def get_connector(name: str) -> Connector:
 # --- Built-in descriptors (Community: stubs only) ---
 register_descriptor(IntegrationDescriptor(
     name="misp", title="MISP", feature=Feature.INTEGRATION_MISP,
-    capabilities=("pull_iocs", "push_iocs", "scheduled_sync"),
+    capabilities=("import_iocs", "scheduled_sync"),
     config_schema=schemas.MispConfig,
-    description="Sync indicators of compromise with a MISP instance."))
+    description="Import published detection indicators from a MISP server. Read-only."))
 
 register_descriptor(IntegrationDescriptor(
     name="opencti", title="OpenCTI", feature=Feature.INTEGRATION_OPENCTI,
     capabilities=("pull_observables", "push_observables", "scheduled_sync"),
     config_schema=schemas.OpenctiConfig,
-    description="Sync observables and indicators with an OpenCTI platform."))
+    description="Sync observables and indicators with an OpenCTI platform.", planned=True))
 
 register_descriptor(IntegrationDescriptor(
     name="generic", title="Generic / Webhook", feature=Feature.INTEGRATION_GENERIC,
     capabilities=("push_stix", "push_csv"),
     config_schema=schemas.GenericConfig,
-    description="Push threat intel to a generic STIX/CSV endpoint."))
+    description="Push threat intel to a generic STIX/CSV endpoint.", planned=True))
