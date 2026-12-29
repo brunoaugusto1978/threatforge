@@ -14,9 +14,35 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 - Automated dark/deep-web feeds.
 - k-anonymity breach enrichment.
-- Sending indicators to MISP, and OpenCTI transport.
+- Sending indicators to MISP.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
+
+## [0.16.0] — 2026-12-30 — OpenCTI, STIX Delivery and Verified Takedown
+
+### Added
+
+- Import from OpenCTI with the Enterprise connector ([`docs/OPENCTI.md`](docs/OPENCTI.md)).
+- Delivery of indicators in STIX 2.1, TAXII 2.1 or CSV with the Enterprise connector
+  ([`docs/INDICATOR_DELIVERY.md`](docs/INDICATOR_DELIVERY.md)). Migration `20261230_01_outbound`.
+- The running version at the bottom of every screen, and `GET /version`.
+- A takedown check compares an offline page with the registry, public DNS and,
+  optionally, other countries ([`docs/TAKEDOWN.md`](docs/TAKEDOWN.md)). The
+  `takedown.status_changed` event has `confirmed_by`.
+- **Look up again** for abuse contacts (`POST /phishing/takedowns/{id}/contacts`).
+
+### Changed
+
+- `generic` and `opencti` have new configuration fields. Connections saved in earlier
+  versions never exchanged data and must be configured again.
+- With a new address, stored optional secrets are deleted and not only the required
+  ones asked for again.
+- A page that is offline here and still answers elsewhere is no longer marked as removed.
+
+### Fixed
+
+- Abuse contacts are asked to the responsible registry. Before, a shared service that
+  often fails was used, and its silence appeared as "no abuse address is published".
 
 ## [0.15.0] — 2026-12-29 — Phishing Check for Look-alike Domains
 

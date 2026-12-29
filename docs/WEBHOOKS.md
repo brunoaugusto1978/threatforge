@@ -37,7 +37,7 @@ recreate them again.
 |---|---|
 | `brand_abuse.detected` | A scan finds a domain at or above `ALERT_MIN_VERDICT`, or a known one gets worse or returns (`reason`) |
 | `phishing.detected` | A page analysis ends as `phishing_likely` |
-| `takedown.status_changed` | A takedown changes status, by a person or by a check |
+| `takedown.status_changed` | A takedown changes status, by a person or by a check. `confirmed_by` says what confirmed a removal |
 | `credential.vip_exposed` | A monitored VIP identity appears in a leak. Includes the e-mail, never a password |
 | `webhook.test` | **Send test** in the interface |
 

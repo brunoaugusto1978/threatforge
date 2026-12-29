@@ -39,7 +39,11 @@ class Connector(Protocol):
 
     def test(self, http, config: dict, secrets: dict) -> dict: ...
 
-    def page(self, http, config: dict, secrets: dict, *, since: int, page: int) -> dict: ...
+    def page(self, http, config: dict, secrets: dict, *, since: int, page: int) -> dict:
+        """Import. With ``cursor_paging = True`` it also receives ``after``, the ``next`` of
+        the previous page. ``gone`` lists references to withdraw now."""
+
+    # A connector that sends has ``push`` instead of ``page`` (see ``app.integrations.push``).
 
 
 REGISTRY: dict[str, IntegrationDescriptor] = {}
@@ -89,12 +93,12 @@ register_descriptor(IntegrationDescriptor(
 
 register_descriptor(IntegrationDescriptor(
     name="opencti", title="OpenCTI", feature=Feature.INTEGRATION_OPENCTI,
-    capabilities=("pull_observables", "push_observables", "scheduled_sync"),
+    capabilities=("import_iocs", "scheduled_sync"),
     config_schema=schemas.OpenctiConfig,
-    description="Sync observables and indicators with an OpenCTI platform.", planned=True))
+    description="Import indicators from an OpenCTI platform. Read-only."))
 
 register_descriptor(IntegrationDescriptor(
     name="generic", title="Generic / Webhook", feature=Feature.INTEGRATION_GENERIC,
-    capabilities=("push_stix", "push_csv"),
+    capabilities=("push_stix", "push_taxii", "push_csv", "scheduled_sync"),
     config_schema=schemas.GenericConfig,
-    description="Push threat intel to a generic STIX/CSV endpoint.", planned=True))
+    description="Send indicators to an address of your choice, as STIX 2.1, TAXII 2.1 or CSV."))

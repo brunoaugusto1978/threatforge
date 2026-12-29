@@ -125,10 +125,11 @@ def create_takedown(analysis_id: int, payload: TakedownIn, request: Request,
         brand=a.brand_name, official_domains=brand.domain_list() if brand else [], url=a.final_url,
         host=a.host, ip=a.ip, observed_at=a.created_at, content_sha256=a.content_sha256,
         factors=a.factors, language=payload.language)
+    contacts, failed = service.find_contacts(a.host, a.ip)
     row = TakedownRequest(tenant_id=tid, analysis_id=a.id, brand_id=a.brand_id, url=a.final_url,
-                          host=a.host, status="draft", contacts=service.find_contacts(a.host, a.ip),
+                          host=a.host, status="draft", contacts=contacts,
                           notice_subject=subject, notice_body=body, created_by=principal.subject)
-    service.add_history(row, "created", principal.subject)
+    service.add_history(row, "created", principal.subject, contacts_failed=failed)
     db.add(row)
     db.commit()
     db.refresh(row)
@@ -173,6 +174,24 @@ def update_takedown(takedown_id: int, payload: TakedownUpdate, request: Request,
     db.refresh(row)
     _audit(db, principal, tid, request, "takedown.update", "takedown", row.id,
            {"from": previous, "to": row.status})
+    return _takedown(row)
+
+
+@router.post("/takedowns/{takedown_id}/contacts")
+def refresh_contacts(takedown_id: int, request: Request, db: Session = Depends(get_db),
+                     principal: Principal = Depends(require_analyst),
+                     tid: int = Depends(current_tenant_id)):
+    """Ask the registries again. Contacts found before stay when nobody answers."""
+    row = _owned(db, TakedownRequest, takedown_id, tid, "Takedown")
+    if row.status in takedown.TERMINAL:
+        raise HTTPException(status_code=409, detail="This takedown is closed.")
+    analysis = db.get(PhishingAnalysis, row.analysis_id)
+    contacts, failed = service.find_contacts(row.host, analysis.ip if analysis else "")
+    row.contacts = [*contacts, *(c for c in row.contacts or [] if c["kind"] in failed)]
+    service.add_history(row, "contacts", principal.subject, contacts_failed=failed)
+    db.commit()
+    db.refresh(row)
+    _audit(db, principal, tid, request, "takedown.contacts", "takedown", row.id, {"contacts": len(row.contacts)})
     return _takedown(row)
 
 

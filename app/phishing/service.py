@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
+import ipaddress
 import logging
 from datetime import timedelta
 from types import SimpleNamespace
@@ -15,7 +15,7 @@ from app import config, evidence_store
 from app.alerting import service as webhooks
 from app.models import (Brand, CaseEvidence, InvestigationCase, PhishingAnalysis,
                         TakedownRequest, utcnow)
-from app.phishing import analyzer, safe_fetch, takedown
+from app.phishing import analyzer, rdap, removal, safe_fetch, takedown
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY = 200
@@ -156,22 +156,31 @@ def save_analysis(db: Session, *, tenant_id: int, brand_id: int, brand_name: str
     return row, stored_key
 
 
-def find_contacts(host: str, ip: str) -> list[dict]:
-    """Published abuse mailboxes. Empty when RDAP has none; never guessed."""
+def find_contacts(host: str, ip: str) -> tuple[list[dict], list[str]]:
+    """(published abuse mailboxes, who did not answer). Contacts are never guessed."""
     contacts: list[dict] = []
-    done: set[str] = set()
-    for kind, url in takedown.rdap_urls(host, ip):
-        if kind in done:
-            continue
+    failed: list[str] = []
+
+    def look(kind: str, *steps) -> None:
+        document = None
         try:
-            got = safe_fetch.fetch(url, total_timeout=10.0, accept="application/rdap+json, application/json")
-            mails = takedown.abuse_emails(json.loads(got.body)) if got.status == 200 else []
-        except (safe_fetch.FetchError, ValueError, RecursionError):
-            continue
-        if mails:
-            done.add(kind)
-            contacts.extend({"kind": kind, "email": m} for m in mails)
-    return contacts
+            for step in steps:
+                document = step(document)
+                mails = takedown.abuse_emails(document) if document else []
+                if mails:
+                    contacts.extend({"kind": kind, "email": m} for m in mails)
+                if mails or not document:
+                    return
+        except rdap.NoAnswer:
+            failed.append(kind)
+
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        look("registrar", lambda _: rdap.domain(host), rdap.registrar)
+    if ip:
+        look("hosting", lambda _: rdap.network(ip))
+    return contacts, failed
 
 
 def add_history(row: TakedownRequest, kind: str, actor: str, **detail) -> None:
@@ -179,13 +188,13 @@ def add_history(row: TakedownRequest, kind: str, actor: str, **detail) -> None:
     row.history = [*(row.history or []), entry][-MAX_HISTORY:]
 
 
-def queue_status_event(db: Session, row: TakedownRequest, previous: str) -> None:
+def queue_status_event(db: Session, row: TakedownRequest, previous: str, confirmed_by: list | None = None) -> None:
     """Tell the tenant's webhooks that a takedown moved. The caller commits."""
     webhooks.emit(db, tenant_id=row.tenant_id, event_type="takedown.status_changed",
                   key=f"{row.id}:{row.status}:{utcnow().isoformat()}",
                   data={"takedown_id": row.id, "analysis_id": row.analysis_id, "url": row.url,
                         "host": row.host, "previous_status": previous, "status": row.status,
-                        "last_outcome": row.last_outcome})
+                        "last_outcome": row.last_outcome, "confirmed_by": confirmed_by or []})
 
 
 def recheck(db: Session, row: TakedownRequest, *, actor: str) -> dict:
@@ -203,6 +212,11 @@ def recheck(db: Session, row: TakedownRequest, *, actor: str) -> dict:
         error_code=seen["error_code"], http_status=seen["http_status"], verdict=seen["verdict"],
         same_content=bool(analysis and seen["content_sha256"]
                           and seen["content_sha256"] == analysis.content_sha256))
+    proof: dict = {}
+    if outcome == "offline":
+        proof = removal.confirm(row.url, row.host, local_dns_failed=seen["error_code"] == "dns_failure")
+        if proof["elsewhere"]:
+            outcome = "inconclusive"
     now = utcnow()
     state = takedown.apply_check(status=row.status, outcome=outcome, offline_since=row.offline_since,
                                  monitor_until=row.monitor_until, now=now)
@@ -215,9 +229,9 @@ def recheck(db: Session, row: TakedownRequest, *, actor: str) -> dict:
                 error_code=seen["error_code"], status=row.status,
                 collected_from=config.COLLECTION_ORIGIN,
                 redirects=[{"url": r["url"], "status": r["status"]} for r in seen.get("redirects") or []],
-                final_url=seen.get("final_url", ""))
+                final_url=seen.get("final_url", ""), **proof)
     if state["changed"]:
-        queue_status_event(db, row, previous)
+        queue_status_event(db, row, previous, proof.get("confirmed_by"))
     db.commit()
     db.refresh(row)
     return {"outcome": outcome, "previous_status": previous, "changed": state["changed"]}

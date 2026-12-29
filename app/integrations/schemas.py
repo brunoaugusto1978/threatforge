@@ -13,6 +13,7 @@ the values (Community strips them; see ``app.routers.integrations_routes``).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,16 +26,24 @@ class MispConfig(BaseModel):
 
 
 class OpenctiConfig(BaseModel):
-    base_url: str = Field(..., description="OpenCTI base URL, e.g. https://opencti.example.org")
-    verify_tls: bool = Field(True, description="Verify TLS certificate of the OpenCTI server")
-    direction: str = Field("pull", description="pull | push | both")
-    sync_interval_minutes: int = Field(60, ge=5, description="Scheduled sync interval")
+    base_url: str = Field(..., max_length=2048, description="Address of the OpenCTI server, e.g. https://opencti.example.org")
+    min_score: int = Field(0, ge=0, le=100, description="Import only indicators with at least this score (0 to 100)")
+    only_detection: bool = Field(False, description="Import only indicators marked for detection. OpenCTI does not mark them by default.")
+    sync_interval_minutes: int = Field(60, ge=15, le=10080, description="Minutes between synchronizations (15 to 10080)")
 
 
 class GenericConfig(BaseModel):
-    endpoint_url: str = Field(..., description="Target endpoint that receives the intel")
-    format: str = Field("stix2", description="stix2 | csv | json")
-    direction: str = Field("push", description="push (Community contract is push-only)")
+    endpoint_url: str = Field(..., max_length=2048, description="HTTPS address that receives the indicators")
+    format: Literal["stix2", "taxii2", "csv"] = Field(
+        "stix2", description="stix2: STIX 2.1 bundle. taxii2: TAXII 2.1 collection, address ending in /objects/. csv: one line per indicator.")
+    minimum_verdict: Literal["any", "suspicious", "malicious"] = Field(
+        "suspicious", description="Send indicators with at least this verdict. Indicators imported from another platform have no verdict until they are enriched.")
+    sync_interval_minutes: int = Field(60, ge=15, le=10080, description="Minutes between deliveries (15 to 10080)")
+
+
+def address_field(name: str) -> str:
+    """The config field with the address of the other side."""
+    return "endpoint_url" if name == "generic" else "base_url"
 
 
 @dataclass(frozen=True)

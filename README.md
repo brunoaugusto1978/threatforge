@@ -6,13 +6,20 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.15.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.16.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.15.0.md`](docs/RELEASE_NOTES_v0.15.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.16.0.md`](docs/RELEASE_NOTES_v0.16.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.16.0 — OpenCTI, STIX Delivery and Verified Takedown
+
+Import indicators from OpenCTI and send yours to a TAXII 2.1, STIX 2.1 or CSV address
+(Enterprise connectors). See [`docs/OPENCTI.md`](docs/OPENCTI.md) and
+[`docs/INDICATOR_DELIVERY.md`](docs/INDICATOR_DELIVERY.md). A takedown is confirmed with
+the registry and public DNS: [`docs/TAKEDOWN.md`](docs/TAKEDOWN.md).
 
 ### v0.15.0 — Phishing Check for Look-alike Domains
 
@@ -236,10 +243,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.15.0`):
+Expected response (version tracks the current release, e.g. `0.16.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.15.0"}
+{"status":"ok","service":"threatforge","version":"0.16.0"}
 ```
 
 The API and UI will be available at:
@@ -735,7 +742,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.15.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.16.0 Community Preview**.
+ThreatForge v0.16.0 adds the OpenCTI import and the delivery of indicators in STIX, TAXII and CSV.
 ThreatForge v0.15.0 checks the page of look-alike domains for phishing.
 ThreatForge v0.14.0 adds continuous brand monitoring with the Enterprise schedule.
 ThreatForge v0.13.0 adds MISP import with the Enterprise connector.
@@ -749,7 +757,7 @@ Future work is tracked in the canonical roadmap:
 
 - [ROADMAP.md](ROADMAP.md) — Community × Enterprise roadmap
 - [CHANGELOG.md](CHANGELOG.md) — completed milestones
-- [docs/RELEASE_NOTES_v0.15.0.md](docs/RELEASE_NOTES_v0.15.0.md) — current public preview release notes
+- [docs/RELEASE_NOTES_v0.16.0.md](docs/RELEASE_NOTES_v0.16.0.md) — current public preview release notes
 
 ## License
 
@@ -788,7 +796,7 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | Investigation cases, evidence, notes, operational review history | Yes | Yes |
 | Markdown / JSON export, partial STIX 2.1 export | Yes | Yes |
 | PDF export (cases, credential dossiers) — `export.pdf` | Locked (402) | Yes |
-| MISP / OpenCTI / generic integrations — `integration.*` | Catalog + stubs (402) | Yes |
+| MISP and OpenCTI import, STIX/TAXII/CSV delivery — `integration.*` | Catalog (402) | Yes |
 | Intelligence Workspace operational catalog and provider-neutral UI | Visible catalog / locked event access | Yes |
 | Telegram Intelligence authorized inbound collection — `collection.telegram` | Locked (402) | Yes |
 | Telegram Intelligence analysis — `analysis.telegram` | Locked (402) | Yes |

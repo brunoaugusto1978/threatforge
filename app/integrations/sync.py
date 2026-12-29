@@ -18,7 +18,8 @@ from sqlalchemy.orm import Session
 
 from app import audit, features, integrations, vault
 from app.alerting.sender import SendError
-from app.integrations import transport
+from app.integrations import push, transport
+from app.integrations.schemas import address_field
 from app.models import (IntegrationConnection, IntegrationSync, Observable, ObservableSource,
                         Tenant, utcnow)
 from app.schemas import validate_observable
@@ -59,8 +60,11 @@ def has_secrets(state: IntegrationSync | None, names) -> bool:
     return state is not None and all((state.secret_refs or {}).get(name) for name in names)
 
 
-def save(db: Session, row: IntegrationConnection, *, secrets: dict, restart: bool) -> IntegrationSync:
-    """Store new secret values and schedule a run now. The caller commits."""
+def save(db: Session, row: IntegrationConnection, *, secrets: dict, restart: bool,
+         moved: bool = False) -> IntegrationSync:
+    """Store new secret values and schedule a run now. The caller commits.
+
+    ``moved`` means a new address: a stored secret is never sent there."""
     state = state_of(db, row)
     if state is None:
         state = IntegrationSync(connection_id=row.id, tenant_id=row.tenant_id, secret_refs={}, progress={},
@@ -68,6 +72,9 @@ def save(db: Session, row: IntegrationConnection, *, secrets: dict, restart: boo
         db.add(state)
         db.flush()
     refs = dict(state.secret_refs or {})
+    if moved:
+        for name in [n for n in refs if n not in secrets]:
+            vault.delete(db, tenant_id=row.tenant_id, ref=refs.pop(name))
     for name, value in secrets.items():
         old = refs.get(name)
         refs[name] = vault.store(db, tenant_id=row.tenant_id, scope=f"integration:{row.id}", name=name, value=value)
@@ -77,6 +84,7 @@ def save(db: Session, row: IntegrationConnection, *, secrets: dict, restart: boo
     state.progress = {}  # a run in progress notices this and stops
     if restart:
         state.cursor, state.last_full_at, state.last_success_at, state.result = 0, None, None, {}
+        push.forget(db, row.id)
     state.failures, state.error_code, state.next_run_at, state.lease_until = 0, None, utcnow(), None
     return state
 
@@ -191,6 +199,17 @@ def _withdraw(db: Session, row: IntegrationConnection, progress: dict) -> int:
     return db.execute(stale.values(withdrawn_at=utcnow()).execution_options(synchronize_session=False)).rowcount or 0
 
 
+def _withdraw_now(db: Session, row: IntegrationConnection, references: list) -> int:
+    """The server says these are no longer valid."""
+    total = 0
+    for start in range(0, len(references), 500):
+        total += db.execute(update(ObservableSource).where(
+            ObservableSource.connection_id == row.id, ObservableSource.withdrawn_at.is_(None),
+            ObservableSource.external_id.in_([str(r)[:80] for r in references[start:start + 500]]))
+            .values(withdrawn_at=utcnow()).execution_options(synchronize_session=False)).rowcount or 0
+    return total
+
+
 def _locked(db: Session, connection_id: int) -> tuple[IntegrationSync | None, IntegrationConnection | None]:
     state = db.scalar(select(IntegrationSync).where(IntegrationSync.connection_id == connection_id)
                       .with_for_update().execution_options(populate_existing=True))
@@ -200,6 +219,11 @@ def _locked(db: Session, connection_id: int) -> tuple[IntegrationSync | None, In
 def run(session_factory, connection_id: int, *, beat=lambda: None) -> str:
     """Advance one claimed connection. Returns done, continue, failed or changed."""
     try:
+        with session_factory() as db:
+            row = db.get(IntegrationConnection, connection_id)
+            sends = row is not None and hasattr(integrations.get_connector(row.name), "push")
+        if sends:
+            return push.run(session_factory, connection_id, _locked, load_secrets, beat=beat)
         for turn in range(PAGES_PER_TURN):
             beat()
             with session_factory() as db:
@@ -216,8 +240,9 @@ def run(session_factory, connection_id: int, *, beat=lambda: None) -> str:
             if page > MAX_PAGES:
                 raise SyncError("too_many_pages")
             connector = integrations.get_connector(name)
-            answer = connector.page(transport.client(config["base_url"]), config, secrets,
-                                    since=progress["since"], page=page)
+            extra = {"after": progress.get("after", "")} if getattr(connector, "cursor_paging", False) else {}
+            answer = connector.page(transport.client(config[address_field(name)]), config, secrets,
+                                    since=progress["since"], page=page, **extra)
             beat()
             with session_factory() as db:
                 state, row = _locked(db, connection_id)
@@ -231,12 +256,14 @@ def run(session_factory, connection_id: int, *, beat=lambda: None) -> str:
                     for reason, amount in answer["skipped"].items():
                         counts["skipped"][reason] = counts["skipped"].get(reason, 0) + amount
                     _store(db, row, run_id, answer["items"], counts)
+                    counts["withdrawn"] += _withdraw_now(db, row, answer.get("gone") or [])
                     state.progress = {**progress, "counts": counts, "page": page + 1, "first": answer["first"],
+                                      "after": str(answer.get("next") or ""),
                                       "newest": max(progress["newest"], answer["newest"])}
                     db.commit()
                     continue
                 now = utcnow()
-                counts["withdrawn"] = _withdraw(db, row, progress)
+                counts["withdrawn"] += _withdraw(db, row, progress)
                 # An event published again while this run was reading must be read next time.
                 started = datetime.fromisoformat(progress["started"]) - CLOCK_MARGIN
                 state.cursor = max(state.cursor or 0, min(progress["newest"], int(started.timestamp())))

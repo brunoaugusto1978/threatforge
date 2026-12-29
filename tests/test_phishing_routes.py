@@ -105,6 +105,48 @@ def test_takedown_lifecycle(web):
     assert web.client.patch(base, json={"status": "notified"}).status_code == 409
 
 
+def test_removal_is_not_recorded_while_the_page_answers_elsewhere(web, monkeypatch):
+    from app.database import SessionLocal
+    from app.models import TakedownRequest, utcnow
+    from app.phishing import removal
+    a = _analyze(web).json()
+    t = web.client.post(f"/phishing/analyses/{a['id']}/takedown", json={}).json()
+    base = f"/phishing/takedowns/{t['id']}"
+    web.client.patch(base, json={"status": "notified"})
+    asked, answer = [], {"confirmed_by": [], "elsewhere": ["US"], "not_checked": []}
+    monkeypatch.setattr(removal, "confirm", lambda url, host, **kw: asked.append((host, kw)) or answer)
+    web.client.post(f"{base}/recheck")
+    assert asked == []  # online here: nothing to confirm
+    with SessionLocal() as db:
+        db.get(TakedownRequest, t["id"]).offline_since = utcnow() - timedelta(hours=1)
+        db.commit()
+    web.error = "dns_failure"
+    seen = web.client.post(f"{base}/recheck").json()
+    assert (seen["status"], seen["last_outcome"]) == ("notified", "inconclusive")
+    assert asked == [("evil.example", {"local_dns_failed": True})] and seen["history"][-1]["elsewhere"] == ["US"]
+    answer = {"confirmed_by": ["registry"], "elsewhere": [], "not_checked": []}
+    seen = web.client.post(f"{base}/recheck").json()
+    assert seen["status"] == "removed" and seen["history"][-1]["confirmed_by"] == ["registry"]
+
+
+def test_contacts_tell_nobody_published_from_nobody_answered(web, monkeypatch):
+    from app.phishing import rdap
+    a = _analyze(web).json()
+
+    def silent(*args):
+        raise rdap.NoAnswer
+    monkeypatch.setattr(rdap, "domain", silent)
+    monkeypatch.setattr(rdap, "network", lambda ip: None)
+    t = web.client.post(f"/phishing/analyses/{a['id']}/takedown", json={}).json()
+    assert t["contacts"] == [] and t["history"][0]["contacts_failed"] == ["registrar"]
+    monkeypatch.setattr(rdap, "domain", lambda host: {"entities": [{"roles": ["abuse"], "vcardArray": [
+        "vcard", [["email", {}, "text", "abuse@registrar.example"]]]}]})
+    monkeypatch.setattr(rdap, "network", silent)
+    again = web.client.post(f"/phishing/takedowns/{t['id']}/contacts").json()
+    assert [c["email"] for c in again["contacts"]] == ["abuse@registrar.example"]
+    assert again["history"][-1]["contacts_failed"] == ["hosting"]
+
+
 def test_private_targets_are_refused_and_dead_pages_recorded(tenant_admin_client):
     brand = tenant_admin_client.post("/brands", json={
         "name": "B", "official_domains": ["b.example"]}).json()["id"]

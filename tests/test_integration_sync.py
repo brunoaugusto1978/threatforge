@@ -307,11 +307,36 @@ def test_origin_is_isolated_between_tenants(misp):
     assert other.delete("/integrations/misp/connections").status_code == 404
 
 
-def test_planned_integrations_are_not_offered_as_available(misp):
+def test_catalog_offers_what_has_a_connector(misp):
     catalog = {item["name"]: item for item in misp.client.get("/integrations").json()}
-    assert catalog["misp"]["available"] is True and catalog["misp"]["planned"] is False
-    for name in ("opencti", "generic"):
-        assert catalog[name]["planned"] is True and catalog[name]["available"] is False
+    assert catalog["misp"]["available"] is True and not any(item["planned"] for item in catalog.values())
+    for name in ("opencti", "generic"):  # this test registers only MISP
+        assert catalog[name]["available"] is False
+
+
+def test_cursor_paging_and_immediate_withdrawal(misp, monkeypatch):
+    """The way OpenCTI pages, and how it says that an indicator is no longer valid."""
+    pages = {"": ("p2", [("x1", "203.0.113.1"), ("x2", "203.0.113.2")], []), "p2": ("p3", [("x3", "203.0.113.3")], []),
+             "p3": ("", [], [])}
+    seen = []
+
+    def page(http, config, secrets, *, since, page, after):
+        seen.append(after)
+        following, rows, gone = pages[after]
+        return {"rows": len(rows) + len(gone), "first": (rows or [("", "")])[0][0] or "".join(gone), "newest": 1_700_000_100,
+                "next": following, "skipped": {}, "gone": gone,
+                "items": [{"external_id": k, "event_ref": k, "indicators": [("ip", v)], "data": {}} for k, v in rows]}
+    monkeypatch.setattr(misp, "cursor_paging", True, raising=False)
+    monkeypatch.setattr(misp, "page", page)
+    misp.save()
+    assert misp.run() == ["done"] and seen == ["", "p2", "p3"]
+    assert misp.status()["sync"]["result"]["withdrawn"] == 0
+    pages.update({"": ("p2", [("x1", "203.0.113.9")], []), "p2": ("p3", [], ["x3", "unknown"])})
+    assert _again(misp) == ["done"]
+    assert misp.status()["sync"]["result"]["withdrawn"] == 2  # x3 said so, x1 has another value now
+    assert _origin(misp, "203.0.113.3")["sources"][0]["withdrawn_at"]
+    assert _origin(misp, "203.0.113.1")["sources"][0]["withdrawn_at"]
+    assert _origin(misp, "203.0.113.2")["sources"][0]["withdrawn_at"] is None
 
 
 def test_migration_matches_the_models_and_is_idempotent(tmp_path, fresh_app):

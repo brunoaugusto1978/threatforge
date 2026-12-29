@@ -77,6 +77,9 @@ def fresh_app(monkeypatch, tmp_path):
 
     # Same result with or without the private package installed in this environment.
     integrations._IMPLS.clear()
+    # Tests never ask real registries or DNS whether a page was removed.
+    from app.phishing import removal
+    monkeypatch.setattr(removal, "confirm", lambda *a, **kw: {"confirmed_by": [], "elsewhere": [], "not_checked": []})
 
     yield TestClient(app)
 
