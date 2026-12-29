@@ -2,14 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit
-from app.alerts import dispatch_new_findings, queue_finding_event, send_finding_alert
+from app import audit, features
+from app.alerts import mark_alerted, queue_finding_event, send_finding_alert
 from app.auth import Principal, current_tenant_id, require_admin, require_analyst, require_viewer
+from app.brand import monitor
+from app.brand.discovery import SourceError
 from app.brand.scanner import scan_brand
 from app.database import get_db
-from app.models import Brand, BrandFinding, utcnow
+from app.models import Brand, BrandFinding, BrandMonitor, utcnow
 from app.schemas import (
     BrandCreate,
+    BrandMonitorUpdate,
     BrandOut,
     BrandUpdate,
     FindingOut,
@@ -63,6 +66,33 @@ def create_brand(payload: BrandCreate, db: Session = Depends(get_db),
 def list_brands(db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
     return list(db.scalars(
         select(Brand).where(Brand.tenant_id == tid).order_by(Brand.id.desc())))
+
+
+@router.get("/monitor")
+def list_monitors(db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
+    """Continuous monitoring of every brand of the tenant."""
+    rows = db.scalars(select(BrandMonitor).where(BrandMonitor.tenant_id == tid).order_by(BrandMonitor.brand_id))
+    return {"licensed": features.is_enabled(features.Feature.FEEDS_REALTIME),
+            "intervals": monitor.INTERVALS, "monitors": [monitor.view(row) for row in rows]}
+
+
+@router.put("/{brand_id}/monitor")
+def set_monitor(brand_id: int, payload: BrandMonitorUpdate, request: Request,
+                db: Session = Depends(get_db), principal: Principal = Depends(require_admin),
+                tid: int = Depends(current_tenant_id)):
+    """Turn continuous monitoring on (the first run starts now) or off."""
+    brand = _owned_brand(db, brand_id, tid)
+    if payload.enabled:
+        features.ensure_enabled(features.Feature.FEEDS_REALTIME)
+        if brand.status == "archived":
+            raise HTTPException(status_code=422, detail="Brand is archived; unarchive to monitor.")
+    row = monitor.configure(db, brand, enabled=payload.enabled, interval_hours=payload.interval_hours)
+    audit.record(db, actor=principal.subject, actor_role=principal.role, tenant_id=tid,
+                 operator_user_id=principal.user_id, action="brand.monitor_updated",
+                 target_type="brand", target_id=brand_id, request=request,
+                 detail=payload.model_dump(), commit=False)
+    db.commit()
+    return monitor.view(row)
 
 
 @router.get("/{brand_id}", response_model=BrandOut)
@@ -167,6 +197,10 @@ def delete_brand(brand_id: int, request: Request, confirm_name: str = "",
                             detail=f"Brand has {fcount} findings; pass force=true to delete them too.")
     snapshot = {"name": brand.name, "official_domains": brand.official_domains,
                 "status": brand.status}
+    row = db.get(BrandMonitor, brand_id)
+    if row is not None:
+        db.delete(row)
+        db.flush()
     db.delete(brand)  # findings caem por ON DELETE CASCADE
     db.commit()
     audit.record(db, actor=principal.subject, actor_role=principal.role, tenant_id=tid,
@@ -184,18 +218,17 @@ def scan(brand_id: int, request: Request, deep: bool = True,
     if brand.status == "archived":
         raise HTTPException(status_code=422, detail="Brand is archived; unarchive to scan.")
 
-    result = scan_brand(brand, db, deep=deep)
+    try:
+        result = scan_brand(brand, db, deep=deep)
+    except SourceError as exc:
+        raise HTTPException(status_code=503, detail=f"The scan could not run ({exc.code}). Nothing was changed.")
     if result.get("error"):
         raise HTTPException(status_code=422, detail=result["error"])
-
-    new = [db.get(BrandFinding, fid) for fid in result.get("new_finding_ids", [])]
-    sent = dispatch_new_findings(brand, [f for f in new if f], db)
-    result["alerts_sent"] = sent
     audit.record(db, actor=principal.subject, actor_role=principal.role, tenant_id=tid,
                  action="brand.scan", target_type="brand", target_id=brand_id,
                  request=request,
                  detail={"deep": deep, "new_findings": result.get("new_findings"),
-                         "alerts_sent": sent})
+                         "alerts_sent": result["alerts_sent"]})
     return result
 
 
@@ -242,6 +275,6 @@ def resend_alert(finding_id: int, db: Session = Depends(get_db),
     brand = db.get(Brand, f.brand_id)
     queue_finding_event(db, brand, f, resend=True)
     summary = send_finding_alert(brand, f)
-    f.alerted = True
+    mark_alerted(f)
     db.commit()
     return {"sent": True, "summary": summary}

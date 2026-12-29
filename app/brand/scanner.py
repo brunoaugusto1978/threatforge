@@ -1,228 +1,184 @@
-"""Brand scanner: generates candidates, resolves DNS and queries CT logs (crt.sh)
-and domain age (RDAP), scores and persists findings.
+"""Brand scan: finds look-alike domains, scores them and records what changed.
 
-Tudo em fontes públicas e gratuitas. Sem scraping agressivo, sem dark web.
+The network part (:mod:`app.brand.discovery`) runs with no open transaction. The
+result is saved in one short transaction with the brand row locked, so a manual
+scan and the monitor can never record the same domain twice.
 """
 from __future__ import annotations
 
 import logging
-import socket
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
-import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config
+from app import alerts
+from app.brand import discovery
 from app.brand.scoring import score_finding
-from app.brand.similarity import ratio
-from app.brand.typosquat import generate, split_domain
+from app.brand.typosquat import brand_label
 from app.connectors.urlhaus import UrlhausConnector
 from app.models import Brand, BrandFinding, utcnow
 
 logger = logging.getLogger(__name__)
+MAX_DEEP = 40                       # names examined in detail per run; the rest wait for the next one
+BACK_ONLINE_AFTER = timedelta(hours=24)  # shorter absences are treated as instability
+# A manual scan answers inside one browser request, which ends after about 5 minutes.
+MANUAL_DNS_SECONDS, MANUAL_SECONDS = 150, 220
+_MANUAL_RECHECK = timedelta(hours=1)
 
-CRTSH_URL = "https://crt.sh/"
 
-
-def _resolves(domain: str) -> tuple[bool, list[str]]:
+def _time(value: str | None) -> datetime | None:
     try:
-        infos = socket.getaddrinfo(domain, None)
-        ips = sorted({i[4][0] for i in infos})
-        return True, ips
-    except (socket.gaierror, OSError):
-        return False, []
-
-
-def _has_mx(domain: str, client: httpx.Client) -> bool:
-    """MX via DNS-over-HTTPS (Google) — evita dependência de lib DNS."""
-    try:
-        r = client.get(
-            "https://dns.google/resolve",
-            params={"name": domain, "type": "MX"},
-            timeout=8.0,
-        )
-        return bool(r.json().get("Answer"))
-    except Exception:
-        return False
-
-
-# nameservers/platforms for parked or for-sale domains (parking/marketplace)
-PARKING_PROVIDERS = (
-    "sedoparking", "sedo.com", "bodis", "parkingcrew", "above.com", "dan.com",
-    "afternic", "hugedomains", "voodoo.com", "parklogic", "fabulous.com",
-    "namedrive", "sav.com", "undeveloped", "cashparking", "domainmarket",
-    "uniregistry", "name.com/parking", "parkingpage", "1plus.net", "dnsowl",
-    "registrar-servers", "porkbun-parking", "domc", "bodis.com", "skenzo",
-)
-
-
-def _nameservers(domain: str, client: httpx.Client) -> list[str]:
-    try:
-        r = client.get(
-            "https://dns.google/resolve",
-            params={"name": domain, "type": "NS"},
-            timeout=8.0,
-        )
-        return [a.get("data", "").rstrip(".").lower() for a in r.json().get("Answer", [])]
-    except Exception:
-        return []
-
-
-def _is_parked(nameservers: list[str]) -> bool:
-    joined = " ".join(nameservers)
-    return any(p in joined for p in PARKING_PROVIDERS)
-
-
-def _rdap_age_days(domain: str, client: httpx.Client) -> int | None:
-    """Registration age through public RDAP. Returns None if unavailable."""
-    try:
-        r = client.get(f"https://rdap.org/domain/{domain}", timeout=10.0)
-        if r.status_code != 200:
-            return None
-        for event in r.json().get("events", []):
-            if event.get("eventAction") == "registration":
-                ts = event.get("eventDate", "").replace("Z", "+00:00")
-                reg = datetime.fromisoformat(ts)
-                return max(0, (datetime.now(timezone.utc) - reg).days)
-    except Exception:
-        return None
-    return None
-
-
-def _ct_cert_age_days(domain: str, client: httpx.Client) -> int | None:
-    """Idade do certificado mais recente em CT logs (crt.sh)."""
-    try:
-        r = client.get(CRTSH_URL, params={"q": domain, "output": "json"}, timeout=15.0)
-        if r.status_code != 200 or not r.text.strip():
-            return None
-        entries = r.json()
-        if not entries:
-            return None
-        newest = max(e.get("not_before", "") for e in entries)
-        if not newest:
-            return None
-        issued = datetime.fromisoformat(newest).replace(tzinfo=timezone.utc)
-        return max(0, (datetime.now(timezone.utc) - issued).days)
-    except Exception:
+        return datetime.fromisoformat(value) if value else None
+    except ValueError:
         return None
 
 
-def ct_discover(brand_label: str, client: httpx.Client, limit: int = 200) -> list[str]:
-    """Discovers domains accountining the brand through CT logs (wildcard %brand%)."""
-    try:
-        r = client.get(
-            CRTSH_URL, params={"q": f"%{brand_label}%", "output": "json"}, timeout=20.0
-        )
-        if r.status_code != 200 or not r.text.strip():
-            return []
-        domains: set[str] = set()
-        for e in r.json():
-            for name in (e.get("name_value", "") or "").splitlines():
-                name = name.strip().lower().lstrip("*.")
-                if brand_label in name and "@" not in name:
-                    domains.add(name)
-        return sorted(domains)[:limit]
-    except Exception as exc:
-        logger.warning("crt.sh discover falhou: %s", type(exc).__name__)
-        return []
+def _urlhaus(name: str) -> bool:
+    answer = UrlhausConnector().enrich("domain", name, None) or {}
+    if answer.get("skipped"):
+        raise discovery.SourceError("not_configured")
+    return bool(answer.get("listed"))
 
 
-def scan_brand(brand: Brand, db: Session, deep: bool = True) -> dict:
-    """Executa a varredura completa. deep=False pula RDAP/CT por candidato
-    (faster; uses only DNS resolution and CT discovery)."""
-    official = set(brand.domain_list())
-    if not official:
+def _merge(old: dict, host: dict, facts: dict | None, now: datetime, last_seen: datetime | None) -> tuple[dict, bool]:
+    """New evidence on top of the old one, and whether the domain is back after a long absence."""
+    out = {k: v for k, v in old.items() if k not in ("unverified", "cert_age_days", "age_days")}
+    live = host["state"] == discovery.LIVE
+    out.update(resolves=live, registered=host["state"] != discovery.ABSENT, ips=host["ips"],
+               similarity=host["similarity"])
+    out.setdefault("mx", False)
+    out.setdefault("urlhaus_listed", False)
+    if not out.get("registered_at") and old.get("age_days") is not None and last_seen is not None:
+        out["registered_at"] = (last_seen - timedelta(days=old["age_days"])).isoformat()  # before 0.14.0
+    if host.get("cert_since"):
+        out["cert_since"] = host["cert_since"]
+    watch = dict(old.get("watch") or {})
+    if facts is not None:
+        facts = dict(facts)
+        if facts.get("registered_at", "") is None:
+            facts.pop("registered_at")
+        out.update(facts)
+        if "mx" in facts or "mx" in facts["unverified"]:
+            watch["examined_at"] = now.isoformat()
+            # a source that is not configured is not worth asking again before the usual time
+            watch["incomplete"] = any(key != "urlhaus_listed" for key in facts["unverified"])
+    if not out["registered"]:
+        out["mx"] = False
+    out["age_days"] = discovery.days_since(out.get("registered_at"))
+    out["cert_age_days"] = discovery.days_since(out.get("cert_since"))
+    back = False
+    if live:
+        since = _time(watch.pop("offline_since", None))
+        back = since is not None and now - since >= BACK_ONLINE_AFTER
+    elif old.get("resolves"):
+        watch["offline_since"] = now.isoformat()
+    out["watch"] = watch
+    return out, back
+
+
+def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=lambda verdict: _MANUAL_RECHECK,
+               beat=lambda: None, unattended: bool = False) -> dict:
+    """Run one scan and alert what is new, worse or back online.
+
+    ``deep=False`` skips e-mail, registration and URLhaus lookups. Raises
+    ``discovery.SourceError`` when DNS cannot be trusted; nothing is saved then.
+    """
+    brand_id, tenant_id, configured = brand.id, brand.tenant_id, brand.official_domains
+    own = brand.domain_list()
+    if not own:
         return {"error": "brand has no registered official domains"}
+    allowed = {d for b in db.scalars(select(Brand).where(Brand.tenant_id == tenant_id)) for d in b.domain_list()}
+    known = {f.domain: (f.verdict, f.status, dict(f.evidence or {}))
+             for f in db.scalars(select(BrandFinding).where(BrandFinding.brand_id == brand_id))}
+    db.commit()  # no transaction stays open while waiting for the network
 
-    primary = next(iter(official))
-    label, _ = split_domain(primary)
-
-    typosquats: set[str] = set(generate(primary))
-    candidates: set[str] = set(typosquats)
-    new_findings: list[BrandFinding] = []
-    updated = 0
-    checked = 0
-
-    uh = UrlhausConnector()
-    with httpx.Client(
-        headers={"User-Agent": "ThreatForge/0.2 (open-source CTI; brand-monitor)"},
-        follow_redirects=True,
-    ) as client:
-        # CT discovery (captures real domains mentioning the brand)
-        for d in ct_discover(label, client):
-            candidates.add(d)
-
-        for domain in sorted(candidates):
-            if domain in official:
+    now, started = utcnow(), time.monotonic()
+    with discovery.client() as http:
+        found = discovery.discover(own, allowed, set(known), http, beat=beat,
+                                   seconds=None if unattended else MANUAL_DNS_SECONDS)
+        hosts = found["hosts"]
+        queue = []
+        for name, host in hosts.items():
+            if host["state"] == discovery.ABSENT:
                 continue
-            checked += 1
-            resolves, ips = _resolves(domain)
-            sim = round(ratio(domain, primary) * 100)
-
-            # filter: only investigates deeply what resolves or is highly similar
-            if not resolves and sim < 70:
+            verdict, status, evidence = known.get(name, (None, "new", {}))
+            if status == "false_positive":
                 continue
+            examined = _time((evidence.get("watch") or {}).get("examined_at"))
+            if not deep:
+                if verdict is None:
+                    queue.append((0, name))
+            elif examined is None:
+                queue.append((0 if verdict is None else 1, name))
+            elif evidence["watch"].get("incomplete"):
+                queue.append((3, name))  # after the others, so it cannot take their place
+            elif now - examined >= recheck_after(verdict) or (host["state"] == discovery.LIVE
+                                                              and not evidence.get("resolves")):
+                queue.append((2, name))
+        # new names first, the most similar ones before
+        queue.sort(key=lambda item: (item[0], -hosts[item[1]]["similarity"], item[1]))
+        facts = {}
+        for _, name in queue[:MAX_DEEP]:
+            if not unattended and time.monotonic() - started > MANUAL_SECONDS:
+                break
+            beat()
+            facts[name] = discovery.inspect(name, hosts[name]["state"], http, deep=deep, urlhaus=_urlhaus)
 
-            evidence: dict = {"resolves": resolves, "ips": ips, "similarity": sim}
-            # parking/à venda: barato (1 DoH), roda sempre que resolve — corta
-            # speculative domain false positive in both modes
-            if resolves:
-                ns = _nameservers(domain, client)
-                evidence["nameservers"] = ns
-                evidence["parked"] = _is_parked(ns)
-            if deep:
-                evidence["mx"] = _has_mx(domain, client) if resolves else False
-                evidence["age_days"] = _rdap_age_days(domain, client)
-                evidence["cert_age_days"] = _ct_cert_age_days(domain, client)
-            # cruzamento com URLhaus (best-effort)
-            try:
-                uh_data = uh.enrich("domain", domain, db)
-                evidence["urlhaus_listed"] = bool(uh_data and uh_data.get("listed"))
-            except Exception:
-                evidence["urlhaus_listed"] = False
-
-            score, verdict, factors = score_finding(domain, sim, evidence)
-
-            existing = db.scalar(
-                select(BrandFinding).where(
-                    BrandFinding.brand_id == brand.id, BrandFinding.domain == domain
-                )
-            )
-            if existing:
-                existing.similarity = sim
-                existing.score = score
-                existing.verdict = verdict
-                existing.score_factors = factors
-                existing.evidence = evidence
-                existing.last_seen = utcnow()
-                updated += 1
-            else:
-                f = BrandFinding(
-                    tenant_id=brand.tenant_id,
-                    brand_id=brand.id,
-                    domain=domain,
-                    source="typosquat" if domain in typosquats else "ct_log",
-                    similarity=sim,
-                    score=score,
-                    verdict=verdict,
-                    score_factors=factors,
-                    evidence=evidence,
-                    status="new",
-                )
-                db.add(f)
-                new_findings.append(f)
-
+    brand = db.scalar(select(Brand).where(Brand.id == brand_id).with_for_update()
+                      .execution_options(populate_existing=True))
+    if brand is None or brand.status == "archived" or brand.official_domains != configured:
+        db.rollback()
+        return {"error": "the brand changed during the scan; nothing was saved"}
+    rows = {f.domain: f for f in db.scalars(select(BrandFinding).where(BrandFinding.brand_id == brand_id)
+                                            .execution_options(populate_existing=True))}
+    label, new, to_alert, updated = brand_label(own[0]), [], [], 0
+    for name, host in hosts.items():
+        row = rows.get(name)
+        if row is None:
+            if host["state"] == discovery.ABSENT:
+                continue  # it was a finding, and somebody removed it during the scan
+            row = BrandFinding(tenant_id=tenant_id, brand_id=brand_id, domain=name,
+                               source=host["source"] if host["source"] != "known" else "typosquat",
+                               status="new", alerted=False)
+            db.add(row)
+            new.append(row)
+        else:
+            updated += 1
+        previous = row.verdict
+        last_seen = row.last_seen if row.last_seen is None or row.last_seen.tzinfo else (
+            row.last_seen.replace(tzinfo=timezone.utc))
+        evidence, back = _merge(dict(row.evidence or {}), host, facts.get(name), now, last_seen)
+        row.similarity = host["similarity"]
+        row.score, row.verdict, row.score_factors = score_finding(name, row.similarity, evidence, label)
+        row.evidence = evidence
+        if host["state"] != discovery.ABSENT:
+            row.last_seen = now
+        reason = alerts.alert_reason(row, previous_verdict=previous, back_online=back)
+        if reason:
+            to_alert.append((row, reason))
+    db.flush()
+    for row, reason in to_alert:
+        alerts.mark_alerted(row)
+        alerts.queue_finding_event(db, brand, row, reason=reason)
     brand.last_scan_at = utcnow()
     db.commit()
-    for f in new_findings:
-        db.refresh(f)
+    for row, reason in to_alert:  # best-effort channels, after the result is safe
+        beat()
+        alerts.send_finding_alert(brand, row, reason)
 
     return {
         "brand": brand.name,
-        "candidates_generated": len(candidates),
-        "checked": checked,
-        "new_findings": len(new_findings),
+        "candidates_generated": found["checked"] + found["not_checked"],
+        "checked": found["checked"],
+        "new_findings": len(new),
         "updated_findings": updated,
-        "new_finding_ids": [f.id for f in new_findings],
+        "alerts_sent": len(to_alert),
+        "new_finding_ids": [f.id for f in new],
+        "not_checked": found["not_checked"],
+        "pending": len(queue) - len(facts),
+        "certificates": found["certificates"],
+        "dns_errors": found["dns_errors"],
+        "ignored_endings": found["ignored_endings"],
     }

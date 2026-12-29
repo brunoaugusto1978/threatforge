@@ -8,9 +8,10 @@ preciso ao menos um sinal forte: MX, URLhaus, registro recente ou cert novo.
 This reduces false positives from parked/for-sale domains, which are
 resale speculation, not an attack.
 """
+import re
 from dataclasses import asdict, dataclass
 
-from app.brand.typosquat import LURES
+from app.brand.typosquat import LURES, split_domain
 
 VERDICTS = [(70, "malicious"), (45, "suspicious"), (15, "low")]
 
@@ -26,10 +27,19 @@ class Factor:
     source: str
 
 
+def _lure(domain: str, label: str) -> str | None:
+    """Lure term added to the brand name. The ending and the name itself do not count,
+    and a short term counts only as a separate word (``br`` is not in ``abreu``)."""
+    name = split_domain(domain)[0]
+    words = re.split(r"[^a-z0-9]+", name.replace(label, "-") if label else name)
+    return next((l for l in LURES if l in words or (len(l) > 3 and any(l in w for w in words))), None)
+
+
 def score_finding(
     domain: str,
     similarity: int,
     evidence: dict,
+    brand_label: str = "",
 ) -> tuple[int, str, list[dict]]:
     """evidence pode conter: resolves(bool), mx(bool), age_days(int|None),
     cert_age_days(int|None), urlhaus_listed(bool), parked(bool),
@@ -49,10 +59,10 @@ def score_finding(
             f"Domain {similarity}% similar to the brand.", "ThreatForge"))
 
     # 2. Termo-isca
-    lure_hit = next((l for l in LURES if l in domain), None)
+    lure_hit = _lure(domain, brand_label)
     if lure_hit:
         factors.append(Factor("lure_term", 8,
-            f"Contém termo-isca típico de golpe: '{lure_hit}'.", "ThreatForge"))
+            f"Contains a term common in scams: '{lure_hit}'.", "ThreatForge"))
 
     # 3. Existência ativa — fraco
     if evidence.get("resolves"):
@@ -62,7 +72,7 @@ def score_finding(
     # 4. SINAL FORTE: MX (capaz de phishing por e-mail)
     if evidence.get("mx"):
         factors.append(Factor("mx_record", 22,
-            "Possui registro MX — capaz de enviar/receber e-mail (phishing).", "DNS"))
+            "Has an MX record, so it can receive e-mail (phishing).", "DNS"))
         strong.add("mx_record")
 
     # 5. STRONG SIGNAL: domain age (RDAP)
@@ -70,21 +80,21 @@ def score_finding(
     if age is not None:
         if age <= 7:
             factors.append(Factor("very_new_domain", 25,
-                f"Registrado há apenas {age} dia(s) — típico de campanha ativa.", "RDAP"))
+                f"Registered only {age} day(s) ago, typical of an active campaign.", "RDAP"))
             strong.add("very_new_domain")
         elif age <= 30:
             factors.append(Factor("new_domain", 15,
-                f"Registrado há {age} dias.", "RDAP"))
+                f"Registered {age} days ago.", "RDAP"))
             strong.add("new_domain")
         elif age <= 90:
             factors.append(Factor("recent_domain", 6,
-                f"Registrado há {age} dias.", "RDAP"))
+                f"Registered {age} days ago.", "RDAP"))
 
     # 6. SINAL FORTE: certificado recente (CT)
     cert_age = evidence.get("cert_age_days")
     if cert_age is not None and cert_age <= 7:
         factors.append(Factor("fresh_cert", 12,
-            f"Certificado TLS emitido há {cert_age} dia(s) (CT logs).", "crt.sh"))
+            f"First valid TLS certificate issued {cert_age} day(s) ago (CT logs).", "crt.sh"))
         strong.add("fresh_cert")
 
     # 7. SINAL FORTE: já malicioso no URLhaus

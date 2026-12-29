@@ -1,6 +1,6 @@
 services:
   api:
-    image: threatforge-enterprise-api:0.13.0-local
+    image: threatforge-enterprise-api:0.14.0-local
 
     build:
       context: .
@@ -25,7 +25,7 @@ services:
       - ${THREATFORGE_TELEGRAM_COLLECTION_BOT_TOKEN_HOST_FILE:-/dev/null}:/run/secrets/telegram-collection-bot-token:ro
 
   webhook-worker:
-    image: threatforge-enterprise-api:0.13.0-local
+    image: threatforge-enterprise-api:0.14.0-local
     build:
       context: .
       dockerfile: Dockerfile.enterprise
@@ -34,7 +34,7 @@ services:
 
   collector:
     profiles: ["telegram-collector"]
-    image: threatforge-enterprise-api:0.13.0-local
+    image: threatforge-enterprise-api:0.14.0-local
     command: ["python", "-m", "app.collection.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -73,7 +73,7 @@ services:
 
   takedown-worker:
     profiles: ["takedown"]
-    image: threatforge-enterprise-api:0.13.0-local
+    image: threatforge-enterprise-api:0.14.0-local
     command: ["python", "-m", "app.phishing.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -103,7 +103,7 @@ services:
   # Imports indicators from the integrations configured on the Integrations screen.
   integration-worker:
     profiles: ["integrations"]
-    image: threatforge-enterprise-api:0.13.0-local
+    image: threatforge-enterprise-api:0.14.0-local
     command: ["python", "-m", "app.integrations.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -122,6 +122,47 @@ services:
       - ${THREATFORGE_ENTERPRISE_PUBLIC_KEY_HOST_FILE}:/run/secrets/threatforge-license-public.pem:ro
       - ${THREATFORGE_VAULT_KEY_HOST_FILE:-/dev/null}:/run/secrets/threatforge-vault.key:ro
       - ${THREATFORGE_INTEGRATION_CA_HOST_FILE:-/dev/null}:/run/secrets/threatforge-integration-ca.pem:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.collection.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    restart: on-failure:5
+
+  # Scans the brands with continuous monitoring turned on in the Brands screen.
+  brand-worker:
+    profiles: ["brands"]
+    image: threatforge-enterprise-api:0.14.0-local
+    command: ["python", "-m", "app.brand.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
+      THREATFORGE_EDITION: enterprise
+      THREATFORGE_ENTERPRISE_LICENSE_FILE: /run/secrets/threatforge-license.json
+      THREATFORGE_ENTERPRISE_PUBLIC_KEY_FILE: /run/secrets/threatforge-license-public.pem
+      THREATFORGE_ENTERPRISE_LICENSE_KEY_ID: ${THREATFORGE_ENTERPRISE_LICENSE_KEY_ID}
+      THREATFORGE_ENTERPRISE_INSTALLATION_ID: ${THREATFORGE_ENTERPRISE_INSTALLATION_ID}
+      ABUSECH_API_KEY: ${ABUSECH_API_KEY:-}
+      ALERT_MIN_VERDICT: ${ALERT_MIN_VERDICT:-suspicious}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_TO: ${SMTP_TO:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      THREATFORGE_BRAND_POLL_INTERVAL: ${THREATFORGE_BRAND_POLL_INTERVAL:-30}
+      THREATFORGE_COLLECTION_HEARTBEAT_FILE: /tmp/threatforge-brand-heartbeat
+      THREATFORGE_COLLECTION_HEARTBEAT_MAX_AGE: "600"
+    volumes:
+      - ${THREATFORGE_ENTERPRISE_LICENSE_HOST_FILE}:/run/secrets/threatforge-license.json:ro
+      - ${THREATFORGE_ENTERPRISE_PUBLIC_KEY_HOST_FILE}:/run/secrets/threatforge-license-public.pem:ro
     depends_on:
       db:
         condition: service_healthy
