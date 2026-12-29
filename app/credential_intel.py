@@ -83,6 +83,7 @@ def _fire_vip_alert(db, tid, ci, principal) -> None:
     asset = db.get(MonitoredAsset, ci.vip_asset_id)
     if asset is None or asset.tenant_id != tid:
         return
+    alerts.queue_vip_event(db, asset, ci)
     try:
         alerts.send_vip_credential_alert(asset, ci)
     except Exception:

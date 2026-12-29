@@ -6,13 +6,19 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.12.1 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.12.2 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.12.1.md`](docs/RELEASE_NOTES_v0.12.1.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.12.2.md`](docs/RELEASE_NOTES_v0.12.2.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.12.2 — Signed Webhooks
+
+Each customer can send its alerts to a SIEM, SOAR or ticket system, signed with
+HMAC-SHA256, with retries and delivery history. Addresses and secrets are encrypted
+in the database. See [`docs/WEBHOOKS.md`](docs/WEBHOOKS.md).
 
 ### v0.12.1 — License Enforcement
 
@@ -78,6 +84,7 @@ See [Product Strategy](PRODUCT_STRATEGY.md).
 - **Finding enrichment** — DNS, MX, RDAP, domain age, certificate age and URLhaus correlation.
 - **Explainable abuse scoring** — prioritize active, recent and brand-similar domains.
 - **Alerts** — Telegram, webhook and SMTP alerts for suspicious or malicious findings.
+- **Signed webhooks** — per-customer delivery to SIEM/SOAR with signature, retries and history.
 
 ### Web UI, Users and RBAC
 
@@ -213,10 +220,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.12.1`):
+Expected response (version tracks the current release, e.g. `0.12.2`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.12.1"}
+{"status":"ok","service":"threatforge","version":"0.12.2"}
 ```
 
 The API and UI will be available at:
@@ -585,7 +592,7 @@ case or audit metadata.
 | `ALERT_MIN_VERDICT` | Minimum verdict required to alert: `low`, `suspicious` or `malicious` |
 | `TELEGRAM_BOT_TOKEN` | Outbound Telegram alert bot token |
 | `TELEGRAM_CHAT_ID` | Outbound Telegram alert destination chat ID |
-| `ALERT_WEBHOOK_URL` | Webhook for Slack, Discord, Teams, SIEM or SOAR |
+| `ALERT_WEBHOOK_URL` | One unsigned webhook for the whole installation. For signed webhooks per customer see [docs/WEBHOOKS.md](docs/WEBHOOKS.md) |
 | `SMTP_HOST` | SMTP server |
 | `SMTP_PORT` | SMTP port |
 | `SMTP_USER` | SMTP user |
@@ -712,8 +719,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.12.1 Community Preview**.
-ThreatForge v0.12.1 enforces license expiry and limits.
+ThreatForge Community is currently prepared for **v0.12.2 Community Preview**.
+ThreatForge v0.12.2 adds signed webhooks and an encrypted secret vault.
 ThreatForge v0.12.0 adds content-based phishing analysis and a takedown workflow.
 ThreatForge v0.11.1 corrects IOC enrichment verdict semantics and public
 status messages.
@@ -723,7 +730,7 @@ Future work is tracked in the canonical roadmap:
 
 - [ROADMAP.md](ROADMAP.md) — Community × Enterprise roadmap
 - [CHANGELOG.md](CHANGELOG.md) — completed milestones
-- [docs/RELEASE_NOTES_v0.12.1.md](docs/RELEASE_NOTES_v0.12.1.md) — current public preview release notes
+- [docs/RELEASE_NOTES_v0.12.2.md](docs/RELEASE_NOTES_v0.12.2.md) — current public preview release notes
 
 ## License
 

@@ -40,16 +40,44 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TO: ${SMTP_TO:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      THREATFORGE_COLLECTION_ORIGIN: ${THREATFORGE_COLLECTION_ORIGIN:-}
+      THREATFORGE_VAULT_KEY_FILE: /run/secrets/threatforge-vault.key
+      THREATFORGE_WEBHOOK_ALLOWED_NETWORKS: ${THREATFORGE_WEBHOOK_ALLOWED_NETWORKS:-}
       EVIDENCE_STORAGE_BACKEND: ${EVIDENCE_STORAGE_BACKEND:-local}
       EVIDENCE_STORAGE_DIR: ${EVIDENCE_STORAGE_DIR:-/data/evidence}
       EVIDENCE_MAX_BYTES: ${EVIDENCE_MAX_BYTES:-26214400}
     volumes:
       - evidence_data:/data/evidence
+      - ${THREATFORGE_VAULT_KEY_HOST_FILE:-/dev/null}:/run/secrets/threatforge-vault.key:ro
     ports:
       - "8000:8000"
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
+
+  # Delivers signed webhooks. Idle until THREATFORGE_VAULT_KEY_HOST_FILE is set.
+  webhook-worker:
+    build: .
+    command: ["python", "-m", "app.alerting.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
+      THREATFORGE_VAULT_KEY_FILE: /run/secrets/threatforge-vault.key
+      THREATFORGE_WEBHOOK_ALLOWED_NETWORKS: ${THREATFORGE_WEBHOOK_ALLOWED_NETWORKS:-}
+      THREATFORGE_WEBHOOK_CA_FILE: ${THREATFORGE_WEBHOOK_CA_HOST_FILE:+/run/secrets/threatforge-webhook-ca.pem}
+      THREATFORGE_COLLECTION_HEARTBEAT_FILE: /tmp/threatforge-webhook-heartbeat
+    volumes:
+      - ${THREATFORGE_VAULT_KEY_HOST_FILE:-/dev/null}:/run/secrets/threatforge-vault.key:ro
+      - ${THREATFORGE_WEBHOOK_CA_HOST_FILE:-/dev/null}:/run/secrets/threatforge-webhook-ca.pem:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.collection.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     restart: unless-stopped
 
 volumes:

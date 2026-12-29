@@ -13,7 +13,8 @@ from email.message import EmailMessage
 import httpx
 
 from app import config
-from app.models import Brand, BrandFinding, CredentialIdentity, MonitoredAsset
+from app.alerting import service as webhooks
+from app.models import Brand, BrandFinding, CredentialIdentity, MonitoredAsset, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -123,12 +124,32 @@ def send_finding_alert(brand: Brand, f: BrandFinding) -> dict:
     return s
 
 
+def queue_finding_event(db, brand: Brand, f: BrandFinding, *, resend: bool = False) -> int:
+    """Queue the signed webhooks of this tenant. The caller commits."""
+    return webhooks.emit(
+        db, tenant_id=f.tenant_id, event_type="brand_abuse.detected",
+        key=f"{f.id}:{utcnow().isoformat()}" if resend else str(f.id),
+        data={**_summary(brand, f), "domain": f.domain, "factors": f.score_factors or []})
+
+
+def queue_vip_event(db, asset: MonitoredAsset, identity: CredentialIdentity, *, resend: bool = False) -> int:
+    """Same content as the VIP alert: never a password. The caller commits."""
+    suffix = utcnow().isoformat() if resend else identity.leak_count
+    return webhooks.emit(
+        db, tenant_id=asset.tenant_id, event_type="credential.vip_exposed", key=f"{identity.id}:{suffix}",
+        data={"vip": asset.label, "criticality": asset.criticality, "email": identity.email,
+              "domain": identity.domain, "leak_count": identity.leak_count,
+              "sources": list(identity.sources or []), "stealer_families": list(identity.stealer_families or []),
+              "max_risk": identity.max_risk, "asset_id": asset.id})
+
+
 def dispatch_new_findings(brand: Brand, findings: list[BrandFinding], db) -> int:
     """Alerts findings that crossed the threshold and have not been alerted yet."""
     sent = 0
     for f in findings:
         if f.alerted or not should_alert(f.verdict):
             continue
+        queue_finding_event(db, brand, f)
         send_finding_alert(brand, f)
         f.alerted = True
         sent += 1

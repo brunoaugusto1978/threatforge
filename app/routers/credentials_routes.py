@@ -278,6 +278,8 @@ def resend_vip_alert(identity_hash: str, request: Request, db: Session = Depends
     asset = db.get(MonitoredAsset, ci.vip_asset_id)
     if asset is None or asset.tenant_id != tid:
         raise HTTPException(status_code=404, detail="VIP asset not found.")
+    alerts.queue_vip_event(db, asset, ci, resend=True)
+    db.commit()
     summary = alerts.send_vip_credential_alert(asset, ci)
     _audit(db, principal, tid, request, "credential.vip_alert_resent", ci.id, {"asset_id": asset.id})
     summary = {**summary, "email": ing.mask_value(

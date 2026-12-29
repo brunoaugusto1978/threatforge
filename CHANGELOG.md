@@ -14,10 +14,27 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 - Automated dark/deep-web feeds and real-time collection.
 - k-anonymity breach enrichment.
-- Production MISP/OpenCTI transport with encrypted secret storage and
-  anti-SSRF validation.
+- Production MISP/OpenCTI transport.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
+
+## [0.12.2] — 2026-12-29 — Signed Webhooks
+
+### Added
+
+- Signed webhooks per tenant (`/webhooks`, Integrations screen): four event
+  types, HMAC-SHA256 signature, durable queue with retries, delivery history,
+  test and manual resend. Delivered by the new `webhook-worker` service.
+- Encrypted secret vault (AES-256-GCM) with the master key outside the database,
+  binding to tenant and purpose, and key rotation. Migration `20261229_01_vault`.
+- Destinations are resolved once and pinned, certificates are always verified,
+  redirects are refused and private networks need operator approval.
+- Page analyses and takedown checks record `THREATFORGE_COLLECTION_ORIGIN`;
+  takedown checks also record redirects.
+
+### Fixed
+
+- Portuguese takedown notices listed the observed evidence in English.
 
 ## [0.12.1] — 2026-12-27 — License Enforcement
 

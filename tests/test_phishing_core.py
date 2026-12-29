@@ -259,7 +259,7 @@ def test_notice_states_only_observed_facts_and_defangs():
         content_sha256="ab" * 32, factors=[{"reason": "The page asks for a password."}], language="pt")
     assert "\n" not in subject and "\r" not in subject
     assert "hxxps://evil[.]example/a.html" in body and "https://evil.example" not in body
-    assert "ab" * 32 in body and "The page asks for a password." in body
+    assert "ab" * 32 in body and "A página pede uma senha." in body
 
 
 @pytest.mark.parametrize("kw,expected", [

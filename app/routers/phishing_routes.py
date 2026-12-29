@@ -172,6 +172,8 @@ def update_takedown(takedown_id: int, payload: TakedownUpdate, request: Request,
         row.last_notified_at = utcnow()
         row.next_check_at = None
     service.add_history(row, "status", principal.subject, status=row.status, note=payload.note)
+    if row.status != previous:
+        service.queue_status_event(db, row, previous)
     db.commit()
     db.refresh(row)
     _audit(db, principal, tid, request, "takedown.update", "takedown", row.id,

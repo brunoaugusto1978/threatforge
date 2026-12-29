@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -1057,6 +1058,20 @@ class AlertOutbox(Base):
 # ---------------------------------------------------------------------------
 # Phishing analysis and takedown (v0.12.0)
 # ---------------------------------------------------------------------------
+class VaultSecret(Base):
+    """A secret sealed by ``app.vault``. The master key is never in the database."""
+    __tablename__ = "vault_secret"
+    __table_args__ = (Index("ix_vault_tenant", "tenant_id"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    scope: Mapped[str] = mapped_column(String(80))
+    name: Mapped[str] = mapped_column(String(80))
+    key_id: Mapped[str] = mapped_column(String(16))
+    sealed: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class PhishingAnalysis(Base):
     """One content-based analysis of a suspicious page (append-only)."""
     __tablename__ = "phishing_analysis"
