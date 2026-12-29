@@ -13,14 +13,16 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import alerts
-from app.brand import discovery
+from app import alerts, evidence_store
+from app.brand import discovery, pages
 from app.brand.scoring import score_finding
 from app.brand.typosquat import brand_label
 from app.connectors.urlhaus import UrlhausConnector
 from app.models import Brand, BrandFinding, utcnow
+from app.phishing.service import brand_profile
 
 logger = logging.getLogger(__name__)
+MAX_PAGES = 10                      # pages opened per run
 MAX_DEEP = 40                       # names examined in detail per run; the rest wait for the next one
 BACK_ONLINE_AFTER = timedelta(hours=24)  # shorter absences are treated as instability
 # A manual scan answers inside one browser request, which ends after about 5 minutes.
@@ -78,11 +80,17 @@ def _merge(old: dict, host: dict, facts: dict | None, now: datetime, last_seen: 
     return out, back
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
+
+
 def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=lambda verdict: _MANUAL_RECHECK,
-               beat=lambda: None, unattended: bool = False) -> dict:
+               beat=lambda: None, unattended: bool = False,
+               reopen_after=None) -> dict:
     """Run one scan and alert what is new, worse or back online.
 
-    ``deep=False`` skips e-mail, registration and URLhaus lookups. Raises
+    ``deep=False`` skips e-mail, registration and URLhaus lookups. With
+    ``reopen_after``, the pages of domains with a risk signal are opened. Raises
     ``discovery.SourceError`` when DNS cannot be trusted; nothing is saved then.
     """
     brand_id, tenant_id, configured = brand.id, brand.tenant_id, brand.official_domains
@@ -90,7 +98,8 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
     if not own:
         return {"error": "brand has no registered official domains"}
     allowed = {d for b in db.scalars(select(Brand).where(Brand.tenant_id == tenant_id)) for d in b.domain_list()}
-    known = {f.domain: (f.verdict, f.status, dict(f.evidence or {}))
+    profile, label = brand_profile(brand), brand_label(own[0])
+    known = {f.domain: (f.verdict, f.status, dict(f.evidence or {}), _utc(f.last_seen))
              for f in db.scalars(select(BrandFinding).where(BrandFinding.brand_id == brand_id))}
     db.commit()  # no transaction stays open while waiting for the network
 
@@ -103,7 +112,7 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
         for name, host in hosts.items():
             if host["state"] == discovery.ABSENT:
                 continue
-            verdict, status, evidence = known.get(name, (None, "new", {}))
+            verdict, status, evidence, _ = known.get(name, (None, "new", {}, None))
             if status == "false_positive":
                 continue
             examined = _time((evidence.get("watch") or {}).get("examined_at"))
@@ -126,6 +135,20 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
             beat()
             facts[name] = discovery.inspect(name, hosts[name]["state"], http, deep=deep, urlhaus=_urlhaus)
 
+    opened, waiting = {}, []
+    if reopen_after is not None:
+        for name, host in hosts.items():
+            _, status, old, last_seen = known.get(name, (None, "new", {}, None))
+            evidence, back = _merge(old, host, facts.get(name), now, last_seen)
+            score, _, factors = score_finding(name, host["similarity"], evidence, label)
+            if status not in pages.CLOSED and pages.has_risk(evidence, factors) and (
+                    back or pages.due(evidence, now, reopen_after)):
+                waiting.append(("page" in evidence, -score, name))
+        waiting.sort()  # never opened first, then the riskiest
+        for _, _, name in waiting[:MAX_PAGES]:
+            beat()
+            opened[name] = pages.read(name, profile)
+
     brand = db.scalar(select(Brand).where(Brand.id == brand_id).with_for_update()
                       .execution_options(populate_existing=True))
     if brand is None or brand.status == "archived" or brand.official_domains != configured:
@@ -133,7 +156,7 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
         return {"error": "the brand changed during the scan; nothing was saved"}
     rows = {f.domain: f for f in db.scalars(select(BrandFinding).where(BrandFinding.brand_id == brand_id)
                                             .execution_options(populate_existing=True))}
-    label, new, to_alert, updated = brand_label(own[0]), [], [], 0
+    new, to_alert, updated, files = [], [], 0, []
     for name, host in hosts.items():
         row = rows.get(name)
         if row is None:
@@ -147,12 +170,11 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
         else:
             updated += 1
         previous = row.verdict
-        last_seen = row.last_seen if row.last_seen is None or row.last_seen.tzinfo else (
-            row.last_seen.replace(tzinfo=timezone.utc))
-        evidence, back = _merge(dict(row.evidence or {}), host, facts.get(name), now, last_seen)
+        row.evidence, back = _merge(dict(row.evidence or {}), host, facts.get(name), now, _utc(row.last_seen))
+        if name in opened:
+            files.append(pages.attach(db, row, brand.name, opened[name], actor="brand-worker", user_id=None, now=now))
         row.similarity = host["similarity"]
-        row.score, row.verdict, row.score_factors = score_finding(name, row.similarity, evidence, label)
-        row.evidence = evidence
+        row.score, row.verdict, row.score_factors = score_finding(name, row.similarity, row.evidence, label)
         if host["state"] != discovery.ABSENT:
             row.last_seen = now
         reason = alerts.alert_reason(row, previous_verdict=previous, back_online=back)
@@ -163,7 +185,13 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
         alerts.mark_alerted(row)
         alerts.queue_finding_event(db, brand, row, reason=reason)
     brand.last_scan_at = utcnow()
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        for key in files:
+            evidence_store.delete_key(key)
+        raise
     for row, reason in to_alert:  # best-effort channels, after the result is safe
         beat()
         alerts.send_finding_alert(brand, row, reason)
@@ -177,7 +205,9 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
         "alerts_sent": len(to_alert),
         "new_finding_ids": [f.id for f in new],
         "not_checked": found["not_checked"],
-        "pending": len(queue) - len(facts),
+        "pending": len(queue) - len(facts) + len(waiting) - len(opened),
+        "pages_opened": len(opened),
+        "phishing_pages": sum(res["verdict"] == "phishing_likely" for res in opened.values()),
         "certificates": found["certificates"],
         "dns_errors": found["dns_errors"],
         "ignored_endings": found["ignored_endings"],

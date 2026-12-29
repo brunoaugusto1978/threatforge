@@ -2,14 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, features
+from app import audit, evidence_store, features
 from app.alerts import mark_alerted, queue_finding_event, send_finding_alert
 from app.auth import Principal, current_tenant_id, require_admin, require_analyst, require_viewer
-from app.brand import monitor
+from app.brand import monitor, pages
 from app.brand.discovery import SourceError
 from app.brand.scanner import scan_brand
+from app.brand.scoring import score_finding
+from app.brand.typosquat import brand_label
 from app.database import get_db
 from app.models import Brand, BrandFinding, BrandMonitor, utcnow
+from app.phishing import service as phishing_service
 from app.schemas import (
     BrandCreate,
     BrandMonitorUpdate,
@@ -86,7 +89,8 @@ def set_monitor(brand_id: int, payload: BrandMonitorUpdate, request: Request,
         features.ensure_enabled(features.Feature.FEEDS_REALTIME)
         if brand.status == "archived":
             raise HTTPException(status_code=422, detail="Brand is archived; unarchive to monitor.")
-    row = monitor.configure(db, brand, enabled=payload.enabled, interval_hours=payload.interval_hours)
+    row = monitor.configure(db, brand, enabled=payload.enabled, interval_hours=payload.interval_hours,
+                            analyze_pages=payload.analyze_pages)
     audit.record(db, actor=principal.subject, actor_role=principal.role, tenant_id=tid,
                  operator_user_id=principal.user_id, action="brand.monitor_updated",
                  target_type="brand", target_id=brand_id, request=request,
@@ -264,6 +268,38 @@ def update_finding_status(
     f = _owned_finding(db, finding_id, tid)
     f.status = payload.status
     db.commit()
+    db.refresh(f)
+    return f
+
+
+@router.post("/findings/{finding_id}/page", response_model=FindingOut)
+def analyze_finding_page(finding_id: int, request: Request, db: Session = Depends(get_db),
+                         principal: Principal = Depends(require_analyst), tid: int = Depends(current_tenant_id)):
+    """Open the home page of the domain once and use the conclusion in the score."""
+    f = _owned_finding(db, finding_id, tid)
+    if phishing_service.too_many(db, tid):
+        raise HTTPException(status_code=429, detail="Too many analyses. Try again in a minute.")
+    brand = db.get(Brand, f.brand_id)
+    domain, profile = f.domain, phishing_service.brand_profile(brand)
+    db.commit()  # no transaction stays open while the page is read
+    res = pages.read(domain, profile)
+    f = db.scalar(select(BrandFinding).where(BrandFinding.id == finding_id).with_for_update()
+                  .execution_options(populate_existing=True))
+    if f is None:
+        raise HTTPException(status_code=404, detail="Finding not found.")
+    brand = db.get(Brand, f.brand_id)
+    key = pages.attach(db, f, brand.name, res, actor=principal.subject, user_id=principal.user_id, now=utcnow())
+    f.score, f.verdict, f.score_factors = score_finding(
+        f.domain, f.similarity, f.evidence, brand_label((brand.domain_list() or [""])[0]))
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        evidence_store.delete_key(key)
+        raise
+    audit.record(db, actor=principal.subject, actor_role=principal.role, tenant_id=tid,
+                 operator_user_id=principal.user_id, action="brand.page_analyzed", target_type="brand_finding",
+                 target_id=finding_id, request=request, detail={"domain": domain, "verdict": res["verdict"]})
     db.refresh(f)
     return f
 

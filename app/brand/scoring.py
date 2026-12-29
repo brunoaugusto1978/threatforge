@@ -16,7 +16,7 @@ from app.brand.typosquat import LURES, split_domain
 VERDICTS = [(70, "malicious"), (45, "suspicious"), (15, "low")]
 
 # sinais que, sozinhos, NÃO bastam para passar de "low"
-_STRONG_SIGNALS = {"mx_record", "urlhaus", "very_new_domain", "new_domain", "fresh_cert"}
+RISK_SIGNALS = {"mx_record", "urlhaus", "very_new_domain", "new_domain", "fresh_cert"}
 
 
 @dataclass
@@ -103,6 +103,20 @@ def score_finding(
             "Domain is already listed in URLhaus as malware/phishing.", "abuse.ch URLhaus"))
         strong.add("urlhaus")
 
+    # 8. What the page shows. A harmless page does not lower the risk: the abuse can
+    # be at another address of the site, or hidden from automatic visits.
+    page = (evidence.get("page") or {}).get("verdict") if evidence.get("resolves") else None
+    if page == "phishing_likely":
+        factors.append(Factor("phishing_page", 60,
+            "The page imitates the brand and tries to capture data.", "Page analysis"))
+        strong.add("phishing_page")
+    elif page == "suspicious":
+        factors.append(Factor("suspicious_page", 15,
+            "The page has signs of imitating the brand or capturing data.", "Page analysis"))
+        strong.add("suspicious_page")
+    elif page == "official":
+        factors.append(Factor("official_page", 0, "The address leads to an official site.", "Page analysis"))
+
     score = min(100, max(0, sum(f.points for f in factors)))
 
     # --- Redutores de falso positivo ---
@@ -112,6 +126,8 @@ def score_finding(
             "Parked/for-sale domain (parking nameserver). Likely "
             "resale speculation, not active attack.", "DNS/NS"))
 
+    if page == "phishing_likely":
+        score = max(score, VERDICTS[0][0])
     verdict = "info"
     for threshold, name in VERDICTS:
         if score >= threshold:
@@ -124,8 +140,8 @@ def score_finding(
         verdict = "low"
 
     # Parked/for-sale domain never exceeds "low" if there is no
-    # strong signal of active malicious use (MX/URLhaus).
-    if parked and not ({"mx_record", "urlhaus"} & strong):
+    # strong signal of active malicious use (MX, URLhaus or a phishing page).
+    if parked and not ({"mx_record", "urlhaus", "phishing_page"} & strong):
         if verdict in ("suspicious", "malicious"):
             verdict = "low"
 

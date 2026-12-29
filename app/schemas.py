@@ -189,6 +189,7 @@ class BrandMonitorUpdate(BaseModel):
     model_config = {"extra": "forbid"}
     enabled: bool
     interval_hours: Literal[6, 12, 24] = 12
+    analyze_pages: bool = False  # the site sees the address of this server
 
 
 class BrandOut(BaseModel):

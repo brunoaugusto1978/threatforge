@@ -1586,18 +1586,22 @@ function monitorCell(b) {
   if (m.late) return `${every}<br><span style="color:var(--orange)">Overdue. The brand-worker service is not running.</span>`;
   if (m.error_code) return `${every}<br><span style="color:var(--orange)">Last run failed: ${esc(MONITOR_ERRORS[m.error_code] || m.error_code)}. Next try ${utcShort(m.next_run_at)}</span>`;
   const r = m.result || {};
-  const last = m.last_success_at ? `${esc(r.checked)} names checked, ${esc(r.new_findings)} new, ${esc(r.alerts_sent)} alerts<br>` : "";
+  const opened = r.pages_opened ? `, ${esc(r.pages_opened)} pages opened, ${esc(r.phishing_pages)} phishing` : "";
+  const last = m.last_success_at ? `${esc(r.checked)} names checked, ${esc(r.new_findings)} new${opened}, ${esc(r.alerts_sent)} alerts<br>` : "";
   const cert = m.last_success_at && !["ok", "name_too_short"].includes(r.certificates) ? "Certificate search (crt.sh) was not completed in the last run<br>" : "";
   return `${every}<br><span class="muted">${last}${cert}Next ${utcShort(m.next_run_at)}</span>`;
 }
 function brandMonitorForm(id) {
-  const m = monitorOf(id) || { enabled: false, interval_hours: 12 };
+  const m = monitorOf(id) || { enabled: false, interval_hours: 12, analyze_pages: true };
   $("#brandEdit").innerHTML = `<div class="panel" style="margin-top:14px;border-left:3px solid var(--accent)">
     <b>Continuous monitoring of brand #${esc(id)}</b>
     ${brandMonitor.licensed || m.enabled ? "" : '<div class="muted" style="margin-top:8px">Requires the Enterprise license with real-time collection. Quick and Deep scan stay available.</div>'}
     <div class="muted" style="margin-top:8px">Looks for new domains that imitate the brand and alerts once for each: when it appears, when its risk increases, or when it returns after a day offline.</div>
     <label for="bm_hours">Interval</label>
     <select id="bm_hours">${brandMonitor.intervals.map(h => `<option value="${esc(h)}" ${h === m.interval_hours ? "selected" : ""}>Every ${esc(h)} hours</option>`).join("")}</select>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px">
+      <input type="checkbox" id="bm_pages" ${m.analyze_pages ? "checked" : ""}> Open the page of domains with a risk signal and check for phishing</label>
+    <div class="muted" style="font-size:12px">Risk signals are a recent registration, e-mail, a new certificate or a listing in URLhaus. The site can see the address of this server. A phishing page is kept as evidence in a new case.</div>
     <div style="margin-top:12px;display:flex;gap:10px">
       ${brandMonitor.licensed ? `<button data-action="brandMonitorOn" data-id="${esc(id)}">${m.enabled ? "Save and run now" : "Turn on"}</button>` : ""}
       ${m.enabled ? `<button class="ghost" data-action="brandMonitorOff" data-id="${esc(id)}">Turn off</button>` : ""}
@@ -1606,7 +1610,7 @@ function brandMonitorForm(id) {
 }
 async function brandMonitorSave(id, enabled) {
   try {
-    await api("PUT", `/brands/${id}/monitor`, { enabled, interval_hours: Number($("#bm_hours").value) });
+    await api("PUT", `/brands/${id}/monitor`, { enabled, interval_hours: Number($("#bm_hours").value), analyze_pages: $("#bm_pages").checked });
     toast(enabled ? "Monitoring on. The first scan starts in up to a minute." : "Monitoring off");
     await loadBrands();
   } catch (e) { $("#bm_err").textContent = e.message; }
@@ -1656,6 +1660,24 @@ function findingState(f) {
   if (ev.resolves) return ev.parked ? "Online, parked" : "Online";
   return ev.registered ? "No address" : "Offline";
 }
+function findingPage(f, brandId) {
+  const page = (f.evidence || {}).page, live = (f.evidence || {}).resolves;
+  const pill = !page ? '<span class="muted">Not opened</span>' : page.verdict === "not_opened"
+    ? '<span class="muted">Address not allowed</span>' : _phPill(_PH_VERDICT, page.verdict);
+  const link = page && page.analysis_id ? actBtn("findingAnalysis", page.analysis_id, "Details") : "";
+  const open = live && can("analyst") ? `<button class="sm ghost" data-action="findingOpenPage" data-id="${esc(f.id)}" data-bid="${esc(brandId)}"
+    title="The site can see the address of this server">${page ? "Check again" : "Check page"}</button>` : "";
+  return `${pill} ${link} ${open}`;
+}
+async function findingOpenPage(id, btn) {
+  btn.disabled = true; btn.textContent = "Opening…";
+  try {
+    const f = await api("POST", `/brands/findings/${id}/page`);
+    const page = f.evidence.page;
+    toast(`Page: ${page.verdict === "not_opened" ? "address not allowed" : (_PH_VERDICT[page.verdict] || [page.verdict])[0]}`);
+    await findings(Number(btn.dataset.bid));
+  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "Check page"; }
+}
 async function findings(id) {
   try {
     const items = await api("GET", `/brands/${id}/findings?min_score=20`);
@@ -1667,6 +1689,7 @@ async function findings(id) {
         <td>${scoreBar(f.score)} <span class="muted">${f.score}</span></td>
         <td>${verdictCell(f.verdict)}</td>
         <td class="muted">${findingState(f)}</td>
+        <td>${findingPage(f, id)}</td>
         <td class="muted">${esc(f.similarity)}%</td>
         <td><code>${esc(f.source)}</code></td>
         <td class="muted">${esc(f.status)}</td>
@@ -1674,7 +1697,7 @@ async function findings(id) {
       </tr>`).join("");
     box.innerHTML = `<div class="panel" style="margin-top:14px">
       <b>Findings by score</b>
-      <table style="margin-top:8px"><thead><tr><th>Domain</th><th>Score</th><th>Verdict</th><th>State</th><th>Sim.</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      <table style="margin-top:8px"><thead><tr><th>Domain</th><th>Score</th><th>Verdict</th><th>State</th><th>Page</th><th>Sim.</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   } catch (e) { toast(e.message, true); }
 }
 
@@ -2625,6 +2648,8 @@ const ACTIONS = {
   phishAnalyze: () => phishAnalyze(),
   phishDetail: (id) => phishDetail(id),
   phishTakedown: (id) => phishTakedown(id),
+  findingOpenPage: (id, btn) => findingOpenPage(id, btn),
+  findingAnalysis: async (id) => { await navigate("phishing"); await phishDetail(id); },
   brandMonitor: (id) => brandMonitorForm(id),
   brandMonitorOn: (id) => brandMonitorSave(id, true),
   brandMonitorOff: (id) => brandMonitorSave(id, false),

@@ -5,8 +5,10 @@ import hashlib
 import io
 import json
 import logging
+from datetime import timedelta
 from types import SimpleNamespace
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import config, evidence_store
@@ -17,6 +19,14 @@ from app.phishing import analyzer, safe_fetch, takedown
 
 logger = logging.getLogger(__name__)
 MAX_HISTORY = 200
+MAX_PER_MINUTE = 10
+
+
+def too_many(db: Session, tenant_id: int) -> bool:
+    """Analyses asked by people; the ones of the monitoring have their own limit."""
+    return (db.scalar(select(func.count()).select_from(PhishingAnalysis).where(
+        PhishingAnalysis.tenant_id == tenant_id, PhishingAnalysis.created_by != "brand-worker",
+        PhishingAnalysis.created_at >= utcnow() - timedelta(minutes=1))) or 0) >= MAX_PER_MINUTE
 
 
 def brand_profile(brand: Brand) -> analyzer.BrandProfile:
@@ -78,11 +88,38 @@ def inspect(url: str, profile: analyzer.BrandProfile, *, compare: bool = True) -
             "redirects": got.redirects}
 
 
+def inspect_site(domain: str, profile: analyzer.BrandProfile) -> dict:
+    """The home page of a domain: HTTPS, and plain HTTP when HTTPS does not answer."""
+    first = inspect(f"https://{domain}/", profile)
+    if first["error_code"] in ("", "dns_failure"):
+        return first
+    second = inspect(f"http://{domain}/", profile)
+    return first if second["error_code"] else second
+
+
 def create_analysis(db: Session, *, tenant_id: int, brand: Brand, url: str,
                     actor: str, user_id: int | None, open_case: bool) -> PhishingAnalysis:
-    res = inspect(url, brand_profile(brand))
+    brand_id, brand_name, profile = brand.id, brand.name, brand_profile(brand)
+    db.commit()  # no transaction stays open while the page is read
+    res = inspect(url, profile)
+    row, stored_key = save_analysis(db, tenant_id=tenant_id, brand_id=brand_id, brand_name=brand_name, res=res,
+                                    actor=actor, user_id=user_id, open_case=open_case)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        evidence_store.delete_key(stored_key)
+        raise
+    db.refresh(row)
+    return row
+
+
+def save_analysis(db: Session, *, tenant_id: int, brand_id: int, brand_name: str, res: dict, actor: str,
+                  user_id: int | None, open_case: bool, announce: bool = True) -> tuple[PhishingAnalysis, str | None]:
+    """Record a result of :func:`inspect`. The caller commits, and deletes the
+    returned evidence file if the commit fails."""
     row = PhishingAnalysis(
-        tenant_id=tenant_id, brand_id=brand.id, brand_name=brand.name,
+        tenant_id=tenant_id, brand_id=brand_id, brand_name=brand_name,
         url=res["url"][:2048], final_url=res["final_url"][:2048], host=res["host"][:255],
         ip=res["ip"], http_status=res["http_status"], verdict=res["verdict"], score=res["score"],
         factors=res["factors"], evidence={**res["facts"], "redirects": res["redirects"],
@@ -93,7 +130,7 @@ def create_analysis(db: Session, *, tenant_id: int, brand: Brand, url: str,
     stored_key = None
     if open_case and res["verdict"] not in ("official", "unavailable"):
         case = InvestigationCase(
-            tenant_id=tenant_id, brand_id=brand.id, title=f"Phishing: {row.host}"[:255],
+            tenant_id=tenant_id, brand_id=brand_id, title=f"Phishing: {row.host}"[:255],
             description="\n".join([f"URL: {takedown.defang(row.final_url)}",
                                    f"Verdict: {row.verdict} ({row.score}/100)",
                                    *[f"- {f['reason']}" for f in row.factors]]),
@@ -111,19 +148,12 @@ def create_analysis(db: Session, *, tenant_id: int, brand: Brand, url: str,
             mime_type="text/plain", size_bytes=meta["size"], sha256=meta["sha256"], origin="other",
             description=f"HTML captured from {takedown.defang(row.final_url)}"[:2000],
             storage_backend=meta["backend"], storage_key=stored_key, uploaded_by_user_id=user_id))
-    if row.verdict == "phishing_likely":
+    if announce and row.verdict == "phishing_likely":
         webhooks.emit(db, tenant_id=tenant_id, event_type="phishing.detected", key=str(row.id), data={
-            "analysis_id": row.id, "case_id": row.case_id, "brand": brand.name, "url": row.url,
+            "analysis_id": row.id, "case_id": row.case_id, "brand": brand_name, "url": row.url,
             "final_url": row.final_url, "host": row.host, "ip": row.ip, "verdict": row.verdict,
             "score": row.score, "content_sha256": row.content_sha256, "factors": row.factors})
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        evidence_store.delete_key(stored_key)
-        raise
-    db.refresh(row)
-    return row
+    return row, stored_key
 
 
 def find_contacts(host: str, ip: str) -> list[dict]:

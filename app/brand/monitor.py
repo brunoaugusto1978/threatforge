@@ -29,13 +29,14 @@ def as_utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value
 
 
-def configure(db: Session, brand: Brand, *, enabled: bool, interval_hours: int) -> BrandMonitor:
+def configure(db: Session, brand: Brand, *, enabled: bool, interval_hours: int,
+              analyze_pages: bool = False) -> BrandMonitor:
     """Turn on (first run now) or off. The caller commits."""
     row = db.get(BrandMonitor, brand.id)
     if row is None:
         row = BrandMonitor(brand_id=brand.id, tenant_id=brand.tenant_id, failures=0, result={})
         db.add(row)
-    row.enabled, row.interval_hours = enabled, interval_hours
+    row.enabled, row.interval_hours, row.analyze_pages = enabled, interval_hours, analyze_pages
     row.next_run_at = utcnow() if enabled else None
     row.failures, row.error_code = 0, None
     return row
@@ -45,7 +46,7 @@ def view(row: BrandMonitor) -> dict:
     now, due, lease = utcnow(), as_utc(row.next_run_at), as_utc(row.lease_until)
     running = lease is not None and lease > now
     return {"brand_id": row.brand_id, "enabled": row.enabled, "interval_hours": row.interval_hours,
-            "next_run_at": due, "last_success_at": as_utc(row.last_success_at), "running": running,
+            "analyze_pages": row.analyze_pages, "next_run_at": due, "last_success_at": as_utc(row.last_success_at), "running": running,
             # nobody picked it up: the service is stopped or not licensed
             "late": bool(row.enabled and not running and due is not None and now - due > LATE_AFTER),
             "error_code": row.error_code, "result": row.result or {}}
@@ -73,10 +74,11 @@ def run(session_factory, brand_id: int, planner, *, beat=lambda: None) -> str:
     started, result, code = utcnow(), None, None
     try:
         with session_factory() as db:
-            brand = db.get(Brand, brand_id)
-            if brand is None:
+            brand, row = db.get(Brand, brand_id), db.get(BrandMonitor, brand_id)
+            if brand is None or row is None:
                 return "gone"
-            result = scan_brand(brand, db, recheck_after=planner.recheck_after, beat=beat, unattended=True)
+            result = scan_brand(brand, db, recheck_after=planner.recheck_after, beat=beat, unattended=True,
+                                reopen_after=planner.reopen_after if row.analyze_pages else None)
             if result.get("error"):
                 result, code = None, "brand_changed"
     except Exception as exc:
@@ -92,7 +94,7 @@ def run(session_factory, brand_id: int, planner, *, beat=lambda: None) -> str:
         if result is not None:
             row.failures, row.error_code, row.last_success_at = 0, None, now
             row.result = {k: result[k] for k in ("checked", "new_findings", "updated_findings", "alerts_sent",
-                                                 "pending", "certificates", "dns_errors", "ignored_endings")}
+                                                 "pending", "pages_opened", "phishing_pages", "certificates", "dns_errors", "ignored_endings")}
             audit.record(db, actor=ACTOR, actor_role="service", tenant_id=row.tenant_id, action="brand.monitor_run",
                          target_type="brand", target_id=brand_id, detail=dict(row.result), commit=False)
         else:

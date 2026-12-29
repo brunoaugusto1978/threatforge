@@ -41,6 +41,9 @@ class Planner:
     def recheck_after(self, verdict):
         return timedelta(days=7)
 
+    def reopen_after(self, page_verdict):
+        return timedelta(days=1)
+
 
 @pytest.fixture()
 def lab(tenant_admin_client, monkeypatch):
@@ -61,8 +64,8 @@ def lab(tenant_admin_client, monkeypatch):
     net.client, net.db, net.planner = tenant_admin_client, SessionLocal, Planner()
     net.brand = net.client.post("/brands", json={"name": "Aurora", "official_domains": ["aurora.com.br"]}).json()["id"]
     net.run = lambda: worker.run_once(SessionLocal, net.planner)
-    net.turn = lambda enabled=True, hours=12: net.client.put(
-        f"/brands/{net.brand}/monitor", json={"enabled": enabled, "interval_hours": hours})
+    net.turn = lambda enabled=True, hours=12, pages=False: net.client.put(
+        f"/brands/{net.brand}/monitor", json={"enabled": enabled, "interval_hours": hours, "analyze_pages": pages})
     net.view = lambda: net.client.get("/brands/monitor").json()["monitors"][0]
     net.findings = lambda: {f["domain"]: f for f in net.client.get(f"/brands/{net.brand}/findings").json()}
 
@@ -282,17 +285,19 @@ def test_migration_matches_the_model_and_is_idempotent(tmp_path, fresh_app):
     from alembic.operations import Operations
     from app.database import Base
 
-    path = Path(__file__).resolve().parents[1] / "migrations/versions/20261229_03_brand_monitor.py"
-    spec = importlib.util.spec_from_file_location("brand_migration", path)
-    mig = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mig)
-    assert mig.down_revision == "20261229_02_intsync"
+    steps = []
+    for name in ("20261229_03_brand_monitor", "20261229_04_monitor_pages"):
+        path = Path(__file__).resolve().parents[1] / f"migrations/versions/{name}.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        steps.append(importlib.util.module_from_spec(spec))
+        spec.loader.exec_module(steps[-1])
+    assert [mig.down_revision for mig in steps] == ["20261229_02_intsync", "20261229_03_brandmon"]
     table = Base.metadata.tables["brand_monitor"]
     with sa.create_engine(f"sqlite:///{tmp_path / 'm.db'}").begin() as conn:
         Base.metadata.create_all(conn, tables=[t for t in Base.metadata.sorted_tables if t is not table])
-        mig.op = Operations(MigrationContext.configure(conn))
-        mig.upgrade()
-        mig.upgrade()
+        for mig in steps * 2:
+            mig.op = Operations(MigrationContext.configure(conn))
+            mig.upgrade()
         found = sa.inspect(conn)
         assert {c["name"]: c["nullable"] for c in found.get_columns(table.name)} == {
             c.name: c.nullable for c in table.columns}

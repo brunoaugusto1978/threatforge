@@ -2,7 +2,7 @@
 
 A scan looks for domains that imitate a brand. **Quick scan** and **Deep scan**
 run on demand in every edition. **Monitoring** repeats the deep scan every 6, 12
-or 24 hours and needs Enterprise 0.14.0 with `feeds.realtime` in the license.
+or 24 hours and needs Enterprise 0.15.0 with `feeds.realtime` in the license.
 
 ## What a scan checks
 
@@ -14,7 +14,7 @@ or 24 hours and needs Enterprise 0.14.0 with `feeds.realtime` in the license.
 | URLhaus | Known malicious hosts. Needs `ABUSECH_API_KEY` |
 | `crt.sh` | Other names that contain the brand, from public certificates |
 
-The names are sent to the services above. No page of a suspicious domain is opened.
+The names are sent to the services above.
 
 Limits:
 
@@ -29,6 +29,20 @@ Limits:
   monitoring has no such limit.
 - If DNS does not answer, or answers for domains that do not exist, the scan
   fails and nothing is changed.
+
+## Page check
+
+A look-alike name is not proof of abuse, so the page can be opened to look for
+imitation of the brand and requests for passwords, cards or codes. **Check page**
+in the findings does it once, in every edition. In the monitoring it is a choice
+per brand: it opens the home page of up to 10 domains per scan, only when there is
+a risk signal (recent registration, e-mail, new certificate or URLhaus).
+
+- The site can see the address of this server. Scripts are never executed.
+- Phishing raises the domain to `malicious` and keeps the HTML in a new case.
+- A harmless page does not lower the risk. The abuse can be at another address of
+  the site, or hidden from automatic visits.
+- A page is opened again after 1 to 7 days, depending on the last conclusion.
 
 ## When it alerts
 
