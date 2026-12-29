@@ -1541,7 +1541,7 @@ function iocOrigins(sources) {
   if (!sources.length) return "";
   return `<div style="margin-top:12px"><b>Origin</b>${sources.map(s => { const d = s.data || {}; return `<div class="factor">
     <b>${esc(String(s.source).toUpperCase())}</b> ${esc(d.event_title || "")} <span class="muted">${esc(d.organization || "")} · ${esc(d.event_date || "")}
-    · threat level ${esc(d.threat_level || "undefined")}${(d.tags || []).length ? ` · ${esc(d.tags.join(", "))}` : ""}</span>
+    ${d.type ? `· ${esc(d.type)} ` : ""}· threat level ${esc(d.threat_level || "undefined")}${(d.tags || []).length ? ` · ${esc(d.tags.join(", "))}` : ""}</span>
     ${s.withdrawn_at ? `<div class="muted">No longer listed since ${_phWhen(s.withdrawn_at)}</div>` : ""}</div>`; }).join("")}
     <div class="muted" style="font-size:12px;margin-top:6px">Being listed by a source does not set the verdict.</div></div>`;
 }
@@ -1705,7 +1705,7 @@ function _phPill(map, key) {
   const [label, color] = map[key] || [key, "#555"];
   return _pill(label, color, "#fff");
 }
-function _phWhen(v) { return v ? esc(String(v).slice(0, 16).replace("T", " ")) : "—"; }
+function _phWhen(v) { return v ? `${esc(String(v).slice(0, 16).replace("T", " "))} UTC` : "—"; }
 
 async function viewPhishing() {
   const m = $("#main");
@@ -2758,7 +2758,10 @@ function integrationStatus(link) {
   if (s.error_code) lines.push(`<div class="err">${esc(_INTG_ERRORS[s.error_code] || `Synchronization failed (${s.error_code}).`)} ThreatForge will try again.</div>`);
   if (s.running) lines.push(`<div>Synchronizing: ${esc(s.read)} read</div>`);
   lines.push(s.last_success_at ? `<div>Last synchronization: ${_phWhen(s.last_success_at)}</div>` : '<div class="muted">Not synchronized yet.</div>');
-  if (r) {
+  if (r && r.full && !r.read) {
+    const tags = (link.config || {}).tags || [];
+    lines.push(`<div class="muted">Nothing was found on the server.${tags.length ? ` Only attributes tagged ${esc(tags.join(", "))} are imported.` : ""}</div>`);
+  } else if (r) {
     const skipped = Object.entries(r.skipped || {}).map(([k, n]) => `${n} ${_SKIP_LABEL[k] || k}`).join(", ");
     lines.push(`<div class="muted">${esc(r.read)} read · ${esc(r.new_iocs)} new indicators · ${esc(r.withdrawn)} no longer listed${skipped ? ` · skipped: ${esc(skipped)}` : ""}</div>`);
   }
@@ -3155,12 +3158,14 @@ function _intgRenderModal(descriptor, current) {
   const secretsSchema = descriptor.secrets_schema || { required: [], optional: [] };
   const storedConfig = (current && current.config) || {};
   const storedSecrets = (current && current.secrets_metadata) || {};
+  // Before 0.13.0 a key was marked as saved without being kept: ready tells the truth.
+  const onFile = Boolean(current && current.ready);
 
   const fieldOrder = _intgFieldOrder(descriptor);
   const configHtml = fieldOrder.map(f => {
     // Secret-looking fields inside config_schema get rendered as passwords.
     if (_intgIsSecretName(f)) {
-      return _intgRenderSecret(f, required.has(f), Boolean(storedSecrets[f]));
+      return _intgRenderSecret(f, required.has(f), Boolean(storedSecrets[f]) && onFile);
     }
     return _intgRenderInput(f, props[f] || {}, storedConfig[f] ?? (props[f] || {}).default, required.has(f));
   }).join("");
@@ -3170,7 +3175,7 @@ function _intgRenderModal(descriptor, current) {
     ...secretsSchema.optional.map(s => [s, false]),
   ];
   const secretsHtml = allSecrets.map(([s, req]) =>
-    _intgRenderSecret(s, req, Boolean(storedSecrets[s]))
+    _intgRenderSecret(s, req, Boolean(storedSecrets[s]) && onFile)
   ).join("");
 
   const readyBadge = current && current.ready

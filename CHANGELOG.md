@@ -40,6 +40,10 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - MISP options that had no effect were removed: `verify_tls` and `direction`.
   Certificates are always verified. Saved MISP connections need the key again.
 
+### Fixed
+
+- Times on the Phishing, Webhooks and Integrations screens now say UTC.
+
 ### Security
 
 - Quotes are now escaped in values shown inside HTML attributes.
