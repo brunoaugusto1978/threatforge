@@ -37,6 +37,8 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Fixed
 
+- A page check, a takedown re-check and the surface discovery could read another
+  server when a domain no longer existed and the network had a DNS search suffix.
 - A new installation on PostgreSQL did not start since v0.11.0: five boolean
   columns had an invalid default. Existing installations were not affected.
 - A new database is now marked with the current migration, so the next

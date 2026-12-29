@@ -17,6 +17,7 @@ import httpx
 from sqlalchemy import select
 
 from app.models import SurfaceAsset, utcnow
+from app.phishing.safe_fetch import absolute
 
 logger = logging.getLogger(__name__)
 CRTSH_URL = "https://crt.sh/"
@@ -57,7 +58,7 @@ def _ct_subdomains(domain: str, client: httpx.Client, limit: int = 300) -> list[
 
 def _resolve_ips(host: str) -> list[str]:
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = socket.getaddrinfo(absolute(host), None)
         return sorted({i[4][0] for i in infos})
     except Exception:
         return []
