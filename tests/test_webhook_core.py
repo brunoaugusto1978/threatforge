@@ -43,9 +43,16 @@ def server():
     httpd = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
 
+    def dial(*_args):
+        sock = socket.socket()  # not create_connection: some tests replace name resolution
+        sock.connect(httpd.server_address)
+        return sock
+
+    Handler.dial = staticmethod(dial)
+
     def post(url="https://hooks.example/in?k=1", **kw):
         return sender.send(url, "s3cret", EVENT, delivery_id="evt_1", resolver=_dns("93.184.215.14"),
-                           connector=lambda dest, timeout: socket.create_connection(httpd.server_address), **kw)
+                           connector=dial, **kw)
 
     yield post, seen, Handler
     if Handler.hang:
@@ -191,3 +198,53 @@ def test_portuguese_notice_translates_every_reason():
     assert {takedown.reason_text(r, "en") for r in reasons} == set(reasons)
     assert len(takedown._PT_REASONS) == len({p.pattern for p, _ in takedown._PT_REASONS if any(
         p.fullmatch(r) for r in reasons)}), "a translation is not covered"
+
+
+# ---------- integrations transport ----------
+def test_integration_client_reads_json_and_refuses_the_rest(server, monkeypatch):
+    from app.integrations import transport
+    sender = transport.sender  # other tests reload app.*: patch the copy that transport uses
+    _, seen, handler = server
+    monkeypatch.setattr(sender.socket, "getaddrinfo", _dns("93.184.215.14"))
+    monkeypatch.setattr(sender, "_connect", handler.dial)
+    http = transport.client("https://misp.example/base", timeout=2)
+    assert http("POST", "/x", {"Authorization": "k"}, {"a": 1}) == (200, None)
+    path, headers, body = seen[-1]
+    assert (path, headers["Authorization"], json.loads(body)) == ("/base/x", "k", {"a": 1})
+    handler.status, handler.headers_out = 302, {"Location": "https://elsewhere.example/"}
+    with pytest.raises(sender.SendError, match="redirect_refused"):
+        http("POST", "/x", {"Authorization": "k"}, {})
+
+
+def test_integration_address_policy(monkeypatch):
+    from app.integrations import transport
+    sender = transport.sender  # other tests reload app.*: patch the copy that transport uses
+    monkeypatch.setattr(sender.socket, "getaddrinfo", _dns("10.0.0.9"))
+    # The webhook permission does not open the integrations, whose answers are read.
+    monkeypatch.setenv("THREATFORGE_WEBHOOK_ALLOWED_NETWORKS", "10.0.0.0/8")
+    monkeypatch.delenv("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS", raising=False)
+    with pytest.raises(sender.SendError, match="address_not_allowed"):
+        transport.check("https://misp.corp.example/")
+    monkeypatch.setenv("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS", "10.0.0.0/8")
+    assert transport.check("https://MISP.corp.example:9443/misp/") == "https://misp.corp.example:9443/misp"
+    for url, code in (("http://misp.corp.example/", "https_required"), ("https://misp.corp.example/?a=1", "invalid_url")):
+        with pytest.raises(sender.SendError, match=code):
+            transport.check(url)
+
+
+def test_answer_size_is_bounded(server):
+    _, _, handler = server
+    dest = sender.Destination("https", "misp.example", 443, "/", "93.184.215.14")
+
+    def call(limit):
+        return sender.exchange(dest, "POST", {}, b"{}", timeout=2, max_answer=limit,
+                               connector=handler.dial)
+
+    original = handler.end_headers
+    handler.end_headers = lambda self: (original(self), self.wfile.write(b"x" * 100))[0]
+    try:
+        assert call(100) == (200, b"x" * 100)
+        with pytest.raises(sender.SendError, match="answer_too_large"):
+            call(99)
+    finally:
+        handler.end_headers = original

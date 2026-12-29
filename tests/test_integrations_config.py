@@ -5,8 +5,9 @@ Extended for v0.9.3 with required-fields enforcement:
   ``missing_fields`` breakdown whenever a required config or secret name is
   absent; nothing is persisted and the router audits
   ``integration.config_rejected``.
-* ``/test`` and ``/sync`` only report ``ready``/``queued`` once the stored row
-  satisfies :func:`_is_ready` — a row with ``base_url`` but no ``api_key``
+* Community has no connector, so since v0.13.0 a saved row is never ``ready`` and
+  ``/test`` and ``/sync`` answer ``not_available``. The real path is covered by
+  ``test_integration_sync.py``. A row with ``base_url`` but no ``api_key``
   marker is *persisted*-nothing (rejected) or, on partial upgrade paths, still
   reports ``not_configured``.
 * A new ``GET /integrations/{name}/connections`` endpoint returns the current
@@ -143,7 +144,7 @@ def test_enterprise_misp_configure_persists_config(tenant_admin_client, monkeypa
     body = r.json()
     assert body["name"] == "misp"
     assert body["enabled"] is True
-    assert body["ready"] is True
+    assert body["ready"] is False
     assert body["config"]["base_url"] == "https://misp.example.org"
     assert body["config"]["direction"] == "pull"
     assert body["config"]["tags"] == ["tlp:white"]
@@ -165,7 +166,7 @@ def test_enterprise_opencti_configure_persists_config(tenant_admin_client, monke
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["name"] == "opencti"
-    assert body["ready"] is True
+    assert body["ready"] is False
     assert body["config"]["base_url"] == "https://opencti.example.org"
     assert body["config"]["verify_tls"] is False
     assert body["config"]["direction"] == "both"
@@ -184,10 +185,10 @@ def test_enterprise_generic_configure_persists_config(tenant_admin_client, monke
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["name"] == "generic"
-    assert body["ready"] is True
+    assert body["ready"] is False
     assert body["config"]["endpoint_url"] == "https://sink.example.org/ingest"
     assert body["config"]["format"] == "stix2"
-    # Generic has no required secrets: an empty secrets_metadata is still ready.
+    # Generic has no required secrets: an empty secrets_metadata is accepted.
     assert body["secrets_metadata"] == {}
 
 
@@ -198,7 +199,7 @@ def test_enterprise_generic_accepts_optional_secret_masked(tenant_admin_client, 
     })
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["ready"] is True
+    assert body["ready"] is False
     assert "token" not in body["config"]
     assert body["secrets_metadata"]["token"] == {"present": True, "masked": "***"}
     assert "webhook-shared-secret" not in r.text
@@ -270,7 +271,7 @@ def test_enterprise_generic_accepts_only_endpoint_url(tenant_admin_client, monke
     _enable(monkeypatch, "integration.generic")
     r = tenant_admin_client.post("/integrations/generic/connections", json=_GENERIC_OK)
     assert r.status_code == 200, r.text
-    assert r.json()["ready"] is True
+    assert r.json()["ready"] is False
 
 
 def test_enterprise_generic_rejects_empty(tenant_admin_client, monkeypatch):
@@ -320,10 +321,10 @@ def test_enterprise_reupsert_without_secret_keeps_marker(tenant_admin_client, mo
     """
     _enable(monkeypatch, "integration.misp")
 
-    # First configuration: full payload -> 200 ready.
+    # First configuration: full payload -> 200.
     r1 = tenant_admin_client.post("/integrations/misp/connections", json=_MISP_OK)
     assert r1.status_code == 200, r1.text
-    assert r1.json()["ready"] is True
+    assert r1.json()["ready"] is False
 
     # Second configuration: only the non-secret change; input for api_key was blank.
     r2 = tenant_admin_client.post("/integrations/misp/connections", json={
@@ -331,7 +332,7 @@ def test_enterprise_reupsert_without_secret_keeps_marker(tenant_admin_client, mo
     })
     assert r2.status_code == 200, r2.text
     body = r2.json()
-    assert body["ready"] is True
+    assert body["ready"] is False
     assert body["config"]["base_url"] == "https://misp-new.example.org"
     assert body["secrets_metadata"]["api_key"]["present"] is True
 
@@ -339,11 +340,11 @@ def test_enterprise_reupsert_without_secret_keeps_marker(tenant_admin_client, mo
     rg = tenant_admin_client.get("/integrations/misp/connections")
     assert rg.status_code == 200
     assert rg.json()["secrets_metadata"]["api_key"]["present"] is True
-    assert rg.json()["ready"] is True
+    assert rg.json()["ready"] is False
 
-    # /test still ready after the config-only edit.
+    # /test still sees a complete configuration after the config-only edit.
     rt = tenant_admin_client.post("/integrations/misp/test", json={})
-    assert rt.status_code == 200 and rt.json()["status"] == "ready"
+    assert rt.status_code == 200 and rt.json()["status"] == "not_available"
 
 
 def test_enterprise_reupsert_without_secret_keeps_marker_opencti(
@@ -358,14 +359,14 @@ def test_enterprise_reupsert_without_secret_keeps_marker_opencti(
 
     r1 = tenant_admin_client.post("/integrations/opencti/connections", json=_OPENCTI_OK)
     assert r1.status_code == 200, r1.text
-    assert r1.json()["ready"] is True
+    assert r1.json()["ready"] is False
 
     r2 = tenant_admin_client.post("/integrations/opencti/connections", json={
         "base_url": "https://opencti-new.example.org",
     })
     assert r2.status_code == 200, r2.text
     body = r2.json()
-    assert body["ready"] is True
+    assert body["ready"] is False
     assert body["config"]["base_url"] == "https://opencti-new.example.org"
     assert body["secrets_metadata"]["api_token"]["present"] is True
 
@@ -374,7 +375,7 @@ def test_enterprise_reupsert_without_secret_keeps_marker_opencti(
     assert rg.json()["secrets_metadata"]["api_token"]["present"] is True
 
     rt = tenant_admin_client.post("/integrations/opencti/test", json={})
-    assert rt.status_code == 200 and rt.json()["status"] == "ready"
+    assert rt.status_code == 200 and rt.json()["status"] == "not_available"
 
 
 def test_first_configuration_still_requires_secret_misp(tenant_admin_client, monkeypatch):
@@ -471,7 +472,7 @@ def test_get_connections_returns_masked_row_after_save(tenant_admin_client, monk
     body = r.json()
     assert body["name"] == "misp"
     assert body["config"]["base_url"] == "https://misp.example.org"
-    assert body["ready"] is True
+    assert body["ready"] is False
     # The plaintext secret is never returned by the GET either.
     assert "misp-plain-secret" not in r.text
     assert body["secrets_metadata"]["api_key"] == {"present": True, "masked": "***"}
@@ -542,14 +543,14 @@ def test_test_returns_not_configured_before_save(tenant_admin_client, monkeypatc
     assert body["status"] == "not_configured"
 
 
-def test_test_returns_ready_after_valid_save(tenant_admin_client, monkeypatch):
+def test_test_never_reports_ready_without_a_connector(tenant_admin_client, monkeypatch):
     _enable(monkeypatch, "integration.misp")
     tenant_admin_client.post("/integrations/misp/connections", json=_MISP_OK)
     r = tenant_admin_client.post("/integrations/misp/test", json={})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["configured"] is True
-    assert body["status"] == "ready"
+    assert body["status"] == "not_available"
 
 
 def test_sync_returns_not_configured_before_save(tenant_admin_client, monkeypatch):
@@ -561,14 +562,14 @@ def test_sync_returns_not_configured_before_save(tenant_admin_client, monkeypatc
     assert body["status"] == "not_configured"
 
 
-def test_sync_returns_queued_after_valid_save(tenant_admin_client, monkeypatch):
+def test_sync_is_not_accepted_without_a_connector(tenant_admin_client, monkeypatch):
     _enable(monkeypatch, "integration.opencti")
     tenant_admin_client.post("/integrations/opencti/connections", json=_OPENCTI_OK)
     r = tenant_admin_client.post("/integrations/opencti/sync", json={})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["accepted"] is True
-    assert body["status"] == "queued"
+    assert body["accepted"] is False
+    assert body["status"] == "not_available"
 
 
 def test_endpoints_never_return_501_when_licensed(tenant_admin_client, monkeypatch):
@@ -664,7 +665,7 @@ def test_viewer_cannot_configure_even_when_licensed(fresh_app, monkeypatch):
     admin.post("/integrations/misp/connections", json=_MISP_OK)
     r_read = viewer.get("/integrations/misp/connections")
     assert r_read.status_code == 200
-    assert r_read.json()["ready"] is True
+    assert r_read.json()["ready"] is False
     assert "misp-plain-secret" not in r_read.text
 
 

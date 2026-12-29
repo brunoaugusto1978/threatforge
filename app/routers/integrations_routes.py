@@ -28,9 +28,10 @@ Configure/test/sync go through the single feature-gate layer:
   * ``POST /integrations/{name}/sync`` — returns ``{accepted, status, message}``
     on the same predicate; audit ``integration.sync_requested``.
 
-No real MISP/OpenCTI I/O is performed in Community — the transport, encrypted
-secret storage and anti-SSRF validation still live in ``threatforge-enterprise``
-and register via :func:`app.integrations.register_connector`.
+When the private package registers a connector (``app.integrations.register_connector``),
+the credential goes to the encrypted vault, ``/test`` contacts the server and
+``/sync`` schedules a run of ``app.integrations.worker``. Integrations without a
+connector keep the behaviour above and say so: they never report ``ready``.
 
 RBAC: viewer reads the catalog and the (masked) stored row; configuring/
 testing/syncing requires admin effective role — which excludes support_operator
@@ -42,12 +43,15 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, config, features, integrations
+from app import audit, config, features, integrations, vault
 from app.auth import Principal, current_tenant_id, require_admin, require_viewer
 from app.database import get_db
+from app.alerting.sender import SendError
+from app.integrations import sync, transport
 from app.integrations.schemas import SecretSpec, secrets_spec_for
 from app.models import IntegrationConnection, utcnow
 
@@ -91,6 +95,8 @@ def _catalog_item(d) -> dict:
         "premium": d.premium,
         "enabled": enabled,
         "description": d.description,
+        "planned": d.planned,
+        "available": integrations.has_connector(d.name),
     }
     if not enabled:
         item["upgrade"] = features.upgrade_block()
@@ -310,7 +316,83 @@ def get_connection(name: str, request: Request,
     row = _get_connection(db, tid, name)
     if row is None:
         return None
-    return _serialize(row, descriptor=d)
+    return _view(db, row, d)
+
+
+def _view(db: Session, row: IntegrationConnection, d) -> dict:
+    out = _serialize(row, descriptor=d)
+    if not integrations.has_connector(d.name):
+        out["ready"] = False
+        return out
+    state = sync.state_of(db, row)
+    out["ready"] = _is_ready(row, d, d.name) and sync.has_secrets(state, secrets_spec_for(d.name).required)
+    out["sync"] = None if state is None else {
+        "running": bool(state.progress), "read": ((state.progress or {}).get("counts") or {}).get("read", 0),
+        "last_success_at": _iso(state.last_success_at), "next_run_at": _iso(state.next_run_at),
+        "error_code": state.error_code, "result": state.result or None}
+    return out
+
+
+def _configure_connector(db, principal, tid, request, d, existing, payload: dict) -> dict:
+    """Save a connection that has a real connector: validated address, key in the vault."""
+    def refuse(message: str, status: int = 422):
+        db.rollback()
+        _audit(db, principal, tid, request, "integration.config_rejected", d.name, {"reason": message[:200]})
+        return HTTPException(status_code=status, detail={"message": message})
+
+    names = secrets_spec_for(d.name)
+    given = {str(k).lower(): v for k, v in payload.items()}
+    secrets = {n: str(given[n]).strip() for n in names.all_names() if str(given.get(n) or "").strip()}
+    if given.get("verify_tls") is False:
+        raise refuse("The certificate is always verified. Ask the server operator to add the internal CA.")
+    try:
+        cfg = d.config_schema(**{k: v for k, v in given.items() if k in d.config_schema.model_fields}).model_dump()
+        cfg["base_url"] = transport.check(cfg["base_url"].strip())
+    except ValidationError as exc:
+        fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
+        raise refuse(f"Invalid value: {', '.join(fields)}.") from None
+    except SendError as exc:
+        raise refuse(f"This address cannot be used ({exc.code}).") from None
+    old = dict(existing.config_json or {}) if existing is not None else {}
+    state = sync.state_of(db, existing) if existing is not None else None
+    moved = old.get("base_url") != cfg["base_url"]
+    # A stored key is never sent to a new address: it has to be typed again.
+    if any(n not in secrets for n in names.required) and (moved or not sync.has_secrets(state, names.required)):
+        raise refuse("Enter the API key. It is required for a new address." if state is not None
+                     else "Enter the API key.")
+    row = existing or IntegrationConnection(tenant_id=tid, name=d.name, enabled=True, config_json={},
+                                            secrets_metadata={})
+    row.config_json, row.enabled, row.updated_at = cfg, True, utcnow()
+    row.secrets_metadata = {n: {"present": True, "masked": "***"}
+                            for n in {*secrets, *((state.secret_refs or {}) if state else {})}}
+    try:
+        if existing is None:
+            db.add(row)
+        db.flush()
+        sync.save(db, row, secrets=secrets, restart=moved or old.get("tags") != cfg.get("tags"))
+        db.commit()
+    except vault.VaultError as exc:
+        raise refuse(f"The secret vault is not available ({exc.code}).", 503) from None
+    db.refresh(row)
+    _audit(db, principal, tid, request, "integration.config_saved", d.name, {
+        "connection_id": row.id, "config_keys": sorted(cfg), "secrets_present": sorted(secrets)})
+    return _view(db, row, d)
+
+
+@router.delete("/{name}/connections", status_code=204)
+def delete_connection(name: str, request: Request, db: Session = Depends(get_db),
+                      principal: Principal = Depends(require_admin), tid: int = Depends(current_tenant_id)):
+    """Disconnect: removes configuration, key and origin records. Indicators stay.
+
+    Not gated: a customer can always remove a credential, also after the license ends.
+    """
+    row = _get_connection(db, tid, name)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Integration is not configured.")
+    connection_id = row.id
+    sync.forget(db, row)
+    db.commit()
+    _audit(db, principal, tid, request, "integration.disconnected", name, {"connection_id": connection_id})
 
 
 @router.post("/{name}/connections")
@@ -348,6 +430,8 @@ def configure_integration(name: str, request: Request, payload: dict = Body(defa
     # re-save (non-secret fields only) succeeds. On first configuration the
     # row is ``None`` and every required secret must come from the payload.
     existing = _get_connection(db, tid, name)
+    if integrations.has_connector(name):
+        return _configure_connector(db, principal, tid, request, d, existing, payload or {})
 
     missing_cfg, missing_sec = _missing_required(d, name, payload or {}, existing)
     if missing_cfg or missing_sec:
@@ -402,7 +486,7 @@ def configure_integration(name: str, request: Request, payload: dict = Body(defa
         "config_keys": sorted(sanitized.keys()),
         "secrets_present": sorted(k for k, v in secrets_meta.items() if v.get("present")),
     })
-    return _serialize(row, descriptor=d)
+    return _view(db, row, d)
 
 
 @router.post("/{name}/test")
@@ -420,7 +504,8 @@ def test_integration(name: str, request: Request, payload: dict = Body(default={
     d = _gate(db, principal, tid, request, name, "integration.test_denied")
 
     row = _get_connection(db, tid, name)
-    ready = _is_ready(row, d, name)
+    ready = _is_ready(row, d, name) and (not integrations.has_connector(name) or sync.has_secrets(
+        sync.state_of(db, row), secrets_spec_for(name).required))
 
     _audit(db, principal, tid, request, "integration.test_requested", name, {
         "configured": ready,
@@ -433,15 +518,19 @@ def test_integration(name: str, request: Request, payload: dict = Body(default={
             "status": "not_configured",
             "message": "Configuration required. Save the connector's required fields first.",
         }
-    return {
-        "name": name,
-        "configured": True,
-        "status": "ready",
-        "message": (
-            "Configuration is complete. Live connection testing is provided by "
-            "the ThreatForge Enterprise connector."
-        ),
-    }
+    if not integrations.has_connector(name):
+        return {"name": name, "configured": True, "status": "not_available",
+                "message": "This integration is not available in this version. No data is exchanged."}
+    try:
+        found = integrations.get_connector(name).test(
+            transport.client(row.config_json["base_url"], timeout=20.0), dict(row.config_json),
+            sync.load_secrets(db, sync.state_of(db, row)))
+    except Exception as exc:  # the answer carries a stable code, never the server's text
+        code = sync.error_code(exc)
+        return {"name": name, "configured": True, "status": "failed", "error_code": code,
+                "message": f"Connection failed ({code})."}
+    return {"name": name, "configured": True, "status": "ready", "version": found["version"],
+            "message": f"Connected to {found['product']} {found['version']}."}
 
 
 @router.post("/{name}/sync")
@@ -458,7 +547,8 @@ def sync_integration(name: str, request: Request, payload: dict = Body(default={
     d = _gate(db, principal, tid, request, name, "integration.sync_denied")
 
     row = _get_connection(db, tid, name)
-    ready = _is_ready(row, d, name)
+    ready = _is_ready(row, d, name) and (not integrations.has_connector(name) or sync.has_secrets(
+        sync.state_of(db, row), secrets_spec_for(name).required))
 
     _audit(db, principal, tid, request, "integration.sync_requested", name, {
         "accepted": ready,
@@ -471,12 +561,9 @@ def sync_integration(name: str, request: Request, payload: dict = Body(default={
             "status": "not_configured",
             "message": "Configuration required. Save the connector's required fields first.",
         }
-    return {
-        "name": name,
-        "accepted": True,
-        "status": "queued",
-        "message": (
-            "Sync intent recorded. Real pull/push execution is provided by "
-            "the ThreatForge Enterprise connector."
-        ),
-    }
+    if not integrations.has_connector(name):
+        return {"name": name, "accepted": False, "status": "not_available",
+                "message": "This integration is not available in this version. No data is exchanged."}
+    sync.state_of(db, row).next_run_at = utcnow()
+    db.commit()
+    return {"name": name, "accepted": True, "status": "queued", "message": "Synchronization will start in a few seconds."}

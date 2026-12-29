@@ -52,7 +52,7 @@ from app.auth import Principal, current_tenant_id, require_viewer
 from app.database import get_db
 from app.models import (Brand, BrandFinding, CollectionConnection,
                         CollectionEvent, CollectionSource, CredentialIdentity,
-                        ExposureFinding, ExposureIngestBatch, IntegrationConnection,
+                        ExposureFinding, ExposureIngestBatch, IntegrationConnection, IntegrationSync,
                         InvestigationCase, MonitoredAsset, Observable, utcnow)
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"],
@@ -305,6 +305,12 @@ def dashboard_overview(
             .where(IntegrationConnection.tenant_id == tid)
         ).all()
     }
+    # Connected means that data was really exchanged, not that a form was saved.
+    synced = set(db.scalars(
+        select(IntegrationConnection.name)
+        .join(IntegrationSync, IntegrationSync.connection_id == IntegrationConnection.id)
+        .where(IntegrationConnection.tenant_id == tid, IntegrationConnection.enabled.is_(True),
+               IntegrationSync.last_success_at.is_not(None))))
     telegram_status = _telegram_collection_status(db, tid)
 
     # Provider-neutral collection summary for the primary Dashboard. The
@@ -355,7 +361,7 @@ def dashboard_overview(
     )
 
     integrations_connected = (
-        sum(1 for d in descriptors if d.name in connected_rows)
+        len(synced)
         + (1 if telegram_status["connected"] else 0)
     )
 
@@ -515,7 +521,7 @@ def dashboard_overview(
             "title": d.title,
             "premium": d.premium,
             "license_enabled": features.is_enabled(d.feature),
-            "connected": d.name in connected_rows,
+            "connected": d.name in synced,
             "connection_enabled": bool(enabled_flag) if enabled_flag is not None else False,
             "surface": "integration",
             "connection_count": 1 if d.name in connected_rows else 0,

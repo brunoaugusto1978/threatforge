@@ -339,7 +339,8 @@ def test_overview_never_exposes_integration_secrets_or_raw_config(tenant_admin_c
 
     integrations = {it["name"]: it for it in body["integrations"]}
     assert set(integrations) == {"misp", "opencti", "generic", "telegram-intelligence"}
-    assert integrations["generic"]["connected"] is True
+    # Saved, but no data was ever exchanged: configured is not connected.
+    assert integrations["generic"]["connected"] is False
     assert integrations["generic"]["connection_enabled"] is True
     assert integrations["generic"]["license_enabled"] is True
     # Locked/unconfigured connectors correctly report as such — real state,
@@ -356,7 +357,7 @@ def test_overview_never_exposes_integration_secrets_or_raw_config(tenant_admin_c
     for it in body["integrations"]:
         assert set(it) == safe_fields
 
-    assert body["summary"]["integrations_connected"] == 1
+    assert body["summary"]["integrations_connected"] == 0
     assert body["summary"]["integrations_catalog_total"] == 4
 
 

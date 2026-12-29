@@ -18,11 +18,10 @@ from pydantic import BaseModel, Field
 
 
 class MispConfig(BaseModel):
-    base_url: str = Field(..., description="MISP base URL, e.g. https://misp.example.org")
-    verify_tls: bool = Field(True, description="Verify TLS certificate of the MISP server")
-    direction: str = Field("pull", description="pull | push | both")
-    tags: list[str] = Field(default_factory=list, description="Filter/publish tags")
-    sync_interval_minutes: int = Field(60, ge=5, description="Scheduled sync interval")
+    base_url: str = Field(..., max_length=2048, description="Address of the MISP server, e.g. https://misp.example.org")
+    tags: list[str] = Field(default_factory=list, max_length=20,
+                            description="Import only attributes with one of these MISP tags. Empty imports all.")
+    sync_interval_minutes: int = Field(60, ge=15, le=10080, description="Minutes between synchronizations (15 to 10080)")
 
 
 class OpenctiConfig(BaseModel):

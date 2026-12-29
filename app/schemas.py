@@ -1,4 +1,5 @@
 """Pydantic schemas plus observable validation/normalization."""
+import ipaddress
 import re
 from datetime import datetime
 from typing import Literal
@@ -42,6 +43,11 @@ def normalize(type_: str, value: str) -> str:
 
 def validate_observable(type_: str, value: str) -> str:
     v = normalize(type_, value)
+    if type_ == "ip" and ":" in v and "%" not in v:
+        try:
+            return str(ipaddress.IPv6Address(v))
+        except ValueError:
+            pass  # reported below
     pattern = _RE.get(type_)
     if pattern is None or not pattern.match(v):
         raise ValueError(f"valor inválido para o tipo '{type_}': {value!r}")
@@ -94,8 +100,16 @@ class ObservableOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ObservableSourceOut(BaseModel):
+    source: str
+    data: dict
+    first_seen_at: datetime
+    withdrawn_at: datetime | None
+
+
 class ObservableDetail(ObservableOut):
     enrichments: list[EnrichmentOut] = []
+    sources: list[ObservableSourceOut] = []
 
 
 class SyncResult(BaseModel):

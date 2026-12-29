@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import config, features
+from app import config, enterprise_adapter, features, integrations
 from app.auth import current_tenant_id, require_viewer
 from app.bootstrap import ensure_operator
 from app.database import Base, engine, get_db
@@ -60,6 +60,7 @@ async def _enterprise_feature_required(request: _Request, exc: features.Enterpri
 
 Base.metadata.create_all(bind=engine)
 collection_runtime.bootstrap_enterprise_extensions(replace=True)
+enterprise_adapter.register_integration_extensions(integrations.register_connector)
 ensure_operator()
 
 if config.CORS_ORIGINS:
