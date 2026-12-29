@@ -10,8 +10,9 @@ from sqlalchemy.orm import Session
 from app import config, enterprise_adapter, features, integrations
 from app.auth import current_tenant_id, require_viewer
 from app.bootstrap import ensure_operator
-from app.database import Base, engine, get_db
+from app.database import engine, get_db
 from app.models import Brand, BrandFinding, Observable, User
+from app.schema import create_schema
 from app.routers import (
     cases_routes,
     collection_routes,
@@ -58,7 +59,7 @@ async def _enterprise_feature_required(request: _Request, exc: features.Enterpri
     # Recurso pago/licenciado sem licença ativa -> 402 com bloco de upgrade.
     return _JSONResponse(status_code=402, content=features.payment_required_detail(exc.feature))
 
-Base.metadata.create_all(bind=engine)
+create_schema(engine)
 collection_runtime.bootstrap_enterprise_extensions(replace=True)
 enterprise_adapter.register_integration_extensions(integrations.register_connector)
 ensure_operator()

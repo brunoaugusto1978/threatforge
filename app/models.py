@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -823,7 +824,7 @@ class CollectionConnection(Base):
         ForeignKey("tenants.id", ondelete="CASCADE"))
     provider: Mapped[str] = mapped_column(String(40))
     name: Mapped[str] = mapped_column(String(80))
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     status: Mapped[str] = mapped_column(String(20), default="pending")
     provider_account_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # C1 — the provider update cursor lives on the CONNECTION. All sources under
@@ -879,7 +880,7 @@ class CollectionSource(Base):
     kind: Mapped[str] = mapped_column(String(30), default="channel")
     name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     # C2 — activation switch mirrors the connection contract (#1).
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     status: Mapped[str] = mapped_column(String(20), default="pending")
     config_json: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -933,7 +934,7 @@ class CollectionEvent(Base):
     redacted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     context_json: Mapped[dict] = mapped_column(JSON, default=dict)
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    is_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    is_control: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     control_nonce_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     rejection_reason: Mapped[str | None] = mapped_column(String(60), nullable=True)
     finding_id: Mapped[int | None] = mapped_column(
@@ -950,7 +951,7 @@ class CollectionEvent(Base):
     analysis_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     analysis_json: Mapped[dict] = mapped_column(JSON, default=dict)
     # #11 — retention bookkeeping.
-    legal_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    legal_hold: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     retention_policy: Mapped[str | None] = mapped_column(String(60), nullable=True)
     purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -1016,7 +1017,7 @@ class TenantAlertChannel(Base):
         ForeignKey("tenants.id", ondelete="CASCADE"))
     name: Mapped[str] = mapped_column(String(80))
     channel_type: Mapped[str] = mapped_column(String(20))
-    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     config_json: Mapped[dict] = mapped_column(JSON, default=dict)
     # C3 — opaque Secret Resolver references ({name: ref}); never the values.
     secret_refs: Mapped[dict] = mapped_column(JSON, default=dict)

@@ -18,6 +18,13 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+### Fixed
+
+- A new installation on PostgreSQL did not start since v0.11.0: five boolean
+  columns had an invalid default. Existing installations were not affected.
+- A new database is now marked with the current migration, so the next
+  `alembic upgrade head` works. CI installs from scratch on PostgreSQL.
+
 ## [0.14.0] — 2026-12-29 — Continuous Brand Monitoring
 
 ### Added

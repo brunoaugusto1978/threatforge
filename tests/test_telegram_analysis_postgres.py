@@ -11,12 +11,14 @@ from sqlalchemy.orm import sessionmaker
 from app.collection import analysis, service
 from app.database import Base
 from app.models import CollectionEvent, Tenant
+from tests._tg import ensure_provider
 
 PG_URL = os.getenv("TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not PG_URL, reason="set TEST_POSTGRES_URL for PostgreSQL concurrency test")
 
 
 def test_postgres_two_workers_acquire_exactly_once():
+    ensure_provider()
     engine = create_engine(PG_URL)
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
