@@ -48,7 +48,7 @@ def find(lookup, http=None, own=("aurora.com.br",), known=(), **kw):
 
 def test_the_brand_name_under_other_endings_and_every_variation_are_generated():
     names = typosquat.generate("aurora.com.br")
-    assert "aurora.com" in names and "aurora.online" in names and "aurora.com.br" not in names
+    assert {"aurora.com", "aurora.online"} <= set(names) and not {"aurora.com.br"} & set(names)
     for name in ("aur0ra.com.br", "secure-aurora.com", "aurora-boleto.com.br", "aurorapix.com", "auroraa.com"):
         assert name in names, name
     assert len(names) == len(set(names)) <= 2000
@@ -77,7 +77,7 @@ def test_a_known_name_that_disappeared_is_reported_as_absent():
 @pytest.mark.parametrize("answer", [(502, None), (429, None), (200, ValueError("html")), (200, {"error": "x"})])
 def test_certificate_search_failure_does_not_stop_the_dns_scan(answer):
     out = find(dns("aurora.com"), Http({"ct": answer}))
-    assert out["certificates"] == "no_valid_answer" and "aurora.com" in out["hosts"]
+    assert out["certificates"] == "no_valid_answer" and set(out["hosts"]) == {"aurora.com"}
 
 
 def test_dns_that_cannot_be_trusted_stops_the_scan():
@@ -91,7 +91,7 @@ def test_dns_that_cannot_be_trusted_stops_the_scan():
     with pytest.raises(d.SourceError):
         find(dns(broken=names[:len(names) // 5]))
     out = find(dns("aurora.net", broken=["aurora.com"]), known=["aurora.com"])
-    assert "aurora.com" not in out["hosts"] and out["dns_errors"] == 1  # unknown is not the same as offline
+    assert set(out["hosts"]) == {"aurora.net"} and out["dns_errors"] == 1  # unknown is not the same as offline
 
 
 def test_an_ending_that_answers_for_any_name_is_ignored():
