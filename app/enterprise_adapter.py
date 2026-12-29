@@ -189,6 +189,17 @@ def register_takedown_extensions(planners, *, replace: bool = True) -> dict[str,
         return {}
 
 
+def register_brand_extensions(planners, *, replace: bool = True) -> dict[str, str]:
+    """Let the private package register its brand monitoring planner."""
+    integration = _load_enterprise_integration()
+    if integration is None or not hasattr(integration, "register_brand_extensions"):
+        return {}
+    try:
+        return dict(integration.register_brand_extensions(planners, replace=replace) or {})
+    except Exception:  # noqa: BLE001 — never propagate Enterprise internals
+        return {}
+
+
 def register_integration_extensions(register) -> dict[str, str]:
     """Let the private package install its connectors through ``register(name, impl)``."""
     integration = _load_enterprise_integration()

@@ -1570,25 +1570,69 @@ async function viewBrands() {
   m.append(el("div", { class: "panel", id: "brList" }, "loading…"));
   await loadBrands();
 }
+let brandMonitor = { licensed: false, intervals: [], monitors: [] };
+const MONITOR_ERRORS = {
+  dns_unavailable: "DNS did not answer", brand_changed: "the brand was edited during the scan",
+  dns_rewrites_answers: "this network's DNS answers for domains that do not exist",
+};
+const monitorOf = (id) => brandMonitor.monitors.find(m => m.brand_id === id);
+const utcShort = (v) => v ? `${esc(v.slice(0, 16).replace("T", " "))} UTC` : "never";
+function monitorCell(b) {
+  const m = monitorOf(b.id);
+  if (b.status === "archived" || !m || !m.enabled) return '<span class="muted">Off</span>';
+  if (!brandMonitor.licensed) return '<span class="muted">Stopped: not included in the license</span>';
+  const every = `Every ${esc(m.interval_hours)} h`;
+  if (m.running) return `${every}<br><span class="muted">Scanning now</span>`;
+  if (m.late) return `${every}<br><span style="color:var(--orange)">Overdue. The brand-worker service is not running.</span>`;
+  if (m.error_code) return `${every}<br><span style="color:var(--orange)">Last run failed: ${esc(MONITOR_ERRORS[m.error_code] || m.error_code)}. Next try ${utcShort(m.next_run_at)}</span>`;
+  const r = m.result || {};
+  const last = m.last_success_at ? `${esc(r.checked)} names checked, ${esc(r.new_findings)} new, ${esc(r.alerts_sent)} alerts<br>` : "";
+  const cert = m.last_success_at && !["ok", "name_too_short"].includes(r.certificates) ? "Certificate search (crt.sh) was not completed in the last run<br>" : "";
+  return `${every}<br><span class="muted">${last}${cert}Next ${utcShort(m.next_run_at)}</span>`;
+}
+function brandMonitorForm(id) {
+  const m = monitorOf(id) || { enabled: false, interval_hours: 12 };
+  $("#brandEdit").innerHTML = `<div class="panel" style="margin-top:14px;border-left:3px solid var(--accent)">
+    <b>Continuous monitoring of brand #${esc(id)}</b>
+    ${brandMonitor.licensed || m.enabled ? "" : '<div class="muted" style="margin-top:8px">Requires the Enterprise license with real-time collection. Quick and Deep scan stay available.</div>'}
+    <div class="muted" style="margin-top:8px">Looks for new domains that imitate the brand and alerts once for each: when it appears, when its risk increases, or when it returns after a day offline.</div>
+    <label for="bm_hours">Interval</label>
+    <select id="bm_hours">${brandMonitor.intervals.map(h => `<option value="${esc(h)}" ${h === m.interval_hours ? "selected" : ""}>Every ${esc(h)} hours</option>`).join("")}</select>
+    <div style="margin-top:12px;display:flex;gap:10px">
+      ${brandMonitor.licensed ? `<button data-action="brandMonitorOn" data-id="${esc(id)}">${m.enabled ? "Save and run now" : "Turn on"}</button>` : ""}
+      ${m.enabled ? `<button class="ghost" data-action="brandMonitorOff" data-id="${esc(id)}">Turn off</button>` : ""}
+      <button class="ghost" data-action="brandCancel" data-id="${esc(id)}">Cancel</button>
+    </div><div class="err" id="bm_err"></div></div>`;
+}
+async function brandMonitorSave(id, enabled) {
+  try {
+    await api("PUT", `/brands/${id}/monitor`, { enabled, interval_hours: Number($("#bm_hours").value) });
+    toast(enabled ? "Monitoring on. The first scan starts in up to a minute." : "Monitoring off");
+    await loadBrands();
+  } catch (e) { $("#bm_err").textContent = e.message; }
+}
 async function loadBrands() {
   try {
-    const items = await api("GET", "/brands");
+    const [items, mon] = await Promise.all([api("GET", "/brands"), api("GET", "/brands/monitor")]);
+    brandMonitor = mon;
     const box = $("#brList");
     if (!items.length) { box.innerHTML = '<span class="muted">No brands registered.</span>'; return; }
     const rows = items.map(b => `
       <tr>
         <td><b>${esc(b.name)}</b>${b.status === "archived" ? ' <span class="muted">(archived)</span>' : ""}</td>
         <td><code>${esc(b.official_domains)}</code></td>
-        <td class="muted">${b.last_scan_at ? esc(b.last_scan_at.slice(0, 16).replace("T", " ")) : "never"}</td>
+        <td class="muted">${utcShort(b.last_scan_at)}</td>
+        <td>${monitorCell(b)}</td>
         <td>
           ${can("analyst") && b.status !== "archived" ? actBtn("scanFast", b.id, "Quick scan") + " " + actBtn("scanDeep", b.id, "Deep scan") : ""}
           ${actBtn("findings", b.id, "Findings")}
+          ${can("admin") && b.status !== "archived" ? actBtn("brandMonitor", b.id, "Monitoring") : ""}
           ${can("admin") ? actBtn("editBrand", b.id, "Edit") : ""}
           ${can("admin") ? actBtn(b.status === "archived" ? "brandUnarchive" : "brandArchive", b.id, b.status === "archived" ? "Unarchive" : "Archive") : ""}
           ${can("admin") ? actBtn("brandDelete", b.id, "Delete", "danger") : ""}
         </td>
       </tr>`).join("");
-    box.innerHTML = `<table><thead><tr><th>Brand</th><th>Official domains</th><th>Last scan</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="brandEdit"></div><div id="findings"></div>`;
+    box.innerHTML = `<table><thead><tr><th>Brand</th><th>Official domains</th><th>Last scan</th><th>Monitoring</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="brandEdit"></div><div id="findings"></div>`;
   } catch (e) { $("#brList").textContent = e.message; }
 }
 async function addBrand() {
@@ -1600,31 +1644,37 @@ async function addBrand() {
   } catch (e) { toast(e.message, true); }
 }
 async function scan(id, deep) {
-  toast(deep ? "Deep scan em andamento (pode levar minutos)…" : "Quick scan…");
+  toast(deep ? "Deep scan running (it can take a few minutes)…" : "Quick scan running…");
   try {
     const r = await api("POST", `/brands/${id}/scan?deep=${deep}`);
-    toast(`Scan: ${r.new_findings} novos findings, ${r.alerts_sent} alertas`);
+    toast(`Scan: ${r.checked} names checked, ${r.new_findings} new findings, ${r.alerts_sent} alerts${r.not_checked ? `. ${r.not_checked} names did not fit in the time limit` : ""}${r.pending ? `. ${r.pending} left for the next scan` : ""}${["ok", "name_too_short"].includes(r.certificates) ? "" : ". Certificate search (crt.sh) was not completed"}`);
     await loadBrands(); await findings(id);
   } catch (e) { toast(e.message, true); }
+}
+function findingState(f) {
+  const ev = f.evidence || {};
+  if (ev.resolves) return ev.parked ? "Online, parked" : "Online";
+  return ev.registered ? "No address" : "Offline";
 }
 async function findings(id) {
   try {
     const items = await api("GET", `/brands/${id}/findings?min_score=20`);
     const box = $("#findings");
-    if (!items.length) { box.innerHTML = '<div class="panel" style="margin-top:14px"><span class="muted">Nenhum finding com score ≥ 20. Rode um scan profundo.</span></div>'; return; }
+    if (!items.length) { box.innerHTML = '<div class="panel" style="margin-top:14px"><span class="muted">No findings with score 20 or higher.</span></div>'; return; }
     const rows = items.map(f => `
       <tr>
         <td><code>${esc(defang(f.domain))}</code></td>
         <td>${scoreBar(f.score)} <span class="muted">${f.score}</span></td>
         <td>${verdictCell(f.verdict)}</td>
+        <td class="muted">${findingState(f)}</td>
         <td class="muted">${esc(f.similarity)}%</td>
         <td><code>${esc(f.source)}</code></td>
         <td class="muted">${esc(f.status)}</td>
         <td>${can("analyst") ? `<button class="sm ghost" data-action="openCase" data-id="${f.id}" data-bid="${id}">Open case</button>` : ""}</td>
       </tr>`).join("");
     box.innerHTML = `<div class="panel" style="margin-top:14px">
-      <b>Findings priorizados</b>
-      <table style="margin-top:8px"><thead><tr><th>Domain</th><th>Score</th><th>Verdict</th><th>Sim.</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      <b>Findings by score</b>
+      <table style="margin-top:8px"><thead><tr><th>Domain</th><th>Score</th><th>Verdict</th><th>State</th><th>Sim.</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   } catch (e) { toast(e.message, true); }
 }
 
@@ -2575,6 +2625,9 @@ const ACTIONS = {
   phishAnalyze: () => phishAnalyze(),
   phishDetail: (id) => phishDetail(id),
   phishTakedown: (id) => phishTakedown(id),
+  brandMonitor: (id) => brandMonitorForm(id),
+  brandMonitorOn: (id) => brandMonitorSave(id, true),
+  brandMonitorOff: (id) => brandMonitorSave(id, false),
   tdDetail: (id) => takedownDetail(id),
   tdCopy: () => takedownCopy(),
   whNew: () => webhookForm(),

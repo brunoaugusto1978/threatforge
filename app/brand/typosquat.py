@@ -16,12 +16,16 @@ TLDS = [
     "com.co", "br.com", "sbs", "icu", "cfd",
 ]
 
+# endings tried for every variation, most likely first
+VARIATION_TLDS = ("com", "com.br", "net", "online", "site", "app", "shop", "store", "org")
+
 # termos-isca comuns em golpes BR (banco, prêmio, support, etc.)
 LURES = [
     "secure", "support", "service", "acesso", "login", "customer",
     "promocao", "premio", "sorteio", "app", "central", "oficial",
     "br", "online", "account", "cadastro", "verificar", "pagamento",
-    "2via", "payment slip", "pix", "ajuda",
+    "2via", "boleto", "pix", "ajuda", "suporte", "cliente", "conta",
+    "seguro", "fatura", "atendimento",
 ]
 
 # common homoglyph/visual substitutions
@@ -81,35 +85,26 @@ def _char_swaps(label: str) -> set[str]:
     return out
 
 
-def generate(domain: str, max_results: int = 600) -> list[str]:
-    """Returns a list of typosquat candidate domains excluding the original."""
-    label, tld = split_domain(domain)
-    if not label:
+def brand_label(domain: str) -> str:
+    """Name that identifies the brand: ``www.brand.com.br`` -> ``brand``."""
+    return split_domain(domain)[0].rsplit(".", 1)[-1]
+
+
+def generate(domain: str, max_results: int = 2000) -> list[str]:
+    """Candidate domains, excluding the original. The most likely ones come first,
+    so a smaller ``max_results`` drops unusual endings and never a variation."""
+    label, tld = brand_label(domain), split_domain(domain)[1]
+    if not _valid_label(label):
         return []
 
-    labels: set[str] = set()
-    labels.update(_char_swaps(label))
-    # termos-isca: prefixo, sufixo e com hífen
+    labels: set[str] = _char_swaps(label)
     for lure in LURES:
-        labels.add(label + lure)
-        labels.add(lure + label)
-        labels.add(label + "-" + lure)
-        labels.add(lure + "-" + label)
-    # hífen interno (ex.: bancodobrasil -> banco-do-brasil é raro; foco em label-)
-    labels.add(label + "-br")
+        labels.update((label + lure, lure + label, f"{label}-{lure}", f"{lure}-{label}"))
+    names = sorted(name for name in labels if _valid_label(name) and name != label)
 
-    labels = {l for l in labels if _valid_label(l) and l != label}
-
-    candidates: list[str] = []
-    seen: set[str] = set()
-    # mesmo label em vários TLDs + labels alterados no TLD original e .com/.com.br
-    priority_tlds = [tld, "com", "com.br", "app", "online", "shop"]
-    for lab in sorted(labels):
-        for t in priority_tlds:
-            fqdn = f"{lab}.{t}"
-            if fqdn not in seen:
-                seen.add(fqdn)
-                candidates.append(fqdn)
-            if len(candidates) >= max_results:
-                return candidates
-    return candidates
+    # the brand name itself under every ending, then each variation, ending by ending
+    out = dict.fromkeys(f"{label}.{ending}" for ending in TLDS)
+    for ending in dict.fromkeys((tld, *VARIATION_TLDS)):
+        out.update(dict.fromkeys(f"{name}.{ending}" for name in names))
+    out.pop(f"{label}.{tld}", None)
+    return list(out)[:max_results]

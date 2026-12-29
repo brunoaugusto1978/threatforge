@@ -185,6 +185,12 @@ class BrandUpdate(BaseModel):
         return cleaned
 
 
+class BrandMonitorUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+    enabled: bool
+    interval_hours: Literal[6, 12, 24] = 12
+
+
 class BrandOut(BaseModel):
     id: int
     name: str
@@ -235,6 +241,10 @@ class ScanResult(BaseModel):
     updated_findings: int | None = None
     alerts_sent: int | None = None
     new_finding_ids: list[int] | None = None
+    not_checked: int | None = None      # names that did not fit in the time of a manual scan
+    pending: int | None = None          # names left for a later scan
+    certificates: str | None = None     # "ok", or why the certificate search did not answer
+    dns_errors: int | None = None
     error: str | None = None
 
 

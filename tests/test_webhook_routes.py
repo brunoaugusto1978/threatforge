@@ -278,7 +278,8 @@ def test_brand_and_vip_alerts_queue_events(hooks):
                                score=90, similarity=88, source="permutation")
         db.add(finding)
         db.flush()
-        assert alerts.dispatch_new_findings(row, [finding], db) == 1
+        assert alerts.queue_finding_event(db, row, finding) == 1
+        assert alerts.queue_finding_event(db, row, finding) == 0
         asset = MonitoredAsset(id=5, tenant_id=row.tenant_id, label="CEO", criticality="critical")
         identity = CredentialIdentity(id=7, tenant_id=row.tenant_id, email="ceo@aurora.example",
                                       domain="aurora.example", leak_count=2, max_risk=90, identity_hash="h")
@@ -288,6 +289,7 @@ def test_brand_and_vip_alerts_queue_events(hooks):
     assert hooks.run() == {"delivered": 2}
     data = {s[2]["type"]: s[2]["data"] for s in hooks.sent}
     assert data["brand_abuse.detected"]["domain"] == "aur0ra.example"
+    assert data["brand_abuse.detected"]["reason"] == "new"
     assert data["credential.vip_exposed"]["email"] == "ceo@aurora.example"
     assert "password" not in str(data["credential.vip_exposed"])
 

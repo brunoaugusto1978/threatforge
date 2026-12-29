@@ -31,6 +31,14 @@ def _defang(domain: str) -> str:
     return domain.replace(".", "[.]")
 
 
+REASONS = {"new": "New look-alike domain", "escalated": "The risk of a known domain increased",
+           "returned": "A domain that was offline is back"}
+
+
+def verdict_rank(verdict: str | None) -> int:
+    return _VERDICT_RANK.get(verdict or "", 0)
+
+
 def _summary(brand: Brand, f: BrandFinding) -> dict:
     ev = f.evidence or {}
     return {
@@ -94,14 +102,16 @@ def _email(subject: str, body: str) -> None:
         logger.warning("Alerta e-mail falhou: %s", type(exc).__name__)
 
 
-def send_finding_alert(brand: Brand, f: BrandFinding) -> dict:
+def send_finding_alert(brand: Brand, f: BrandFinding, reason: str = "new") -> dict:
     """Sends a finding alert to all configured channels."""
-    s = _summary(brand, f)
+    s = {**_summary(brand, f), "reason": reason}
+    why = REASONS[reason]
     emoji = _VERDICT_EMOJI.get(f.verdict, "⚪")
     reasons = "; ".join(x["reason"] for x in (f.score_factors or [])[:4])
 
     text = (
         f"{emoji} <b>ThreatForge — Brand abuse</b>\n"
+        f"{why}\n"
         f"Brand: <b>{escape(brand.name)}</b>\n"
         f"Domain: <code>{escape(_defang(f.domain))}</code>\n"
         f"Veredito: <b>{f.verdict.upper()}</b> (score {f.score}/100, "
@@ -110,7 +120,7 @@ def send_finding_alert(brand: Brand, f: BrandFinding) -> dict:
     )
     subject = f"[ThreatForge] {f.verdict.upper()} — brand abuse {brand.name}: {_defang(f.domain)}"
     body = (
-        f"Possible brand abuse involving {brand.name}.\n\n"
+        f"Possible brand abuse involving {brand.name}. {why}.\n\n"
         f"Domain: {_defang(f.domain)}\n"
         f"Veredito: {f.verdict} | Score: {f.score}/100 | Similaridade: {f.similarity}%\n"
         f"Origem: {f.source}\n\n"
@@ -124,12 +134,13 @@ def send_finding_alert(brand: Brand, f: BrandFinding) -> dict:
     return s
 
 
-def queue_finding_event(db, brand: Brand, f: BrandFinding, *, resend: bool = False) -> int:
+def queue_finding_event(db, brand: Brand, f: BrandFinding, *, reason: str = "new", resend: bool = False) -> int:
     """Queue the signed webhooks of this tenant. The caller commits."""
+    first = reason == "new" and not resend
     return webhooks.emit(
         db, tenant_id=f.tenant_id, event_type="brand_abuse.detected",
-        key=f"{f.id}:{utcnow().isoformat()}" if resend else str(f.id),
-        data={**_summary(brand, f), "domain": f.domain, "factors": f.score_factors or []})
+        key=str(f.id) if first else f"{f.id}:{utcnow().isoformat()}",
+        data={**_summary(brand, f), "domain": f.domain, "reason": reason, "factors": f.score_factors or []})
 
 
 def queue_vip_event(db, asset: MonitoredAsset, identity: CredentialIdentity, *, resend: bool = False) -> int:
@@ -143,19 +154,22 @@ def queue_vip_event(db, asset: MonitoredAsset, identity: CredentialIdentity, *, 
               "max_risk": identity.max_risk, "asset_id": asset.id})
 
 
-def dispatch_new_findings(brand: Brand, findings: list[BrandFinding], db) -> int:
-    """Alerts findings that crossed the threshold and have not been alerted yet."""
-    sent = 0
-    for f in findings:
-        if f.alerted or not should_alert(f.verdict):
-            continue
-        queue_finding_event(db, brand, f)
-        send_finding_alert(brand, f)
-        f.alerted = True
-        sent += 1
-    if sent:
-        db.commit()
-    return sent
+def alert_reason(f: BrandFinding, *, previous_verdict: str | None, back_online: bool) -> str | None:
+    """Why this finding deserves an alert now, or None. The same fact alerts once."""
+    if not should_alert(f.verdict) or f.status in ("false_positive", "takedown_requested"):
+        return None  # a takedown has its own follow-up
+    if not f.alerted:
+        return "new"
+    alerted_as = ((f.evidence or {}).get("watch") or {}).get("alerted_verdict") or previous_verdict
+    if verdict_rank(f.verdict) > verdict_rank(alerted_as):
+        return "escalated"
+    return "returned" if back_online else None
+
+
+def mark_alerted(f: BrandFinding) -> None:
+    evidence = dict(f.evidence or {})
+    evidence["watch"] = {**(evidence.get("watch") or {}), "alerted_verdict": f.verdict}
+    f.evidence, f.alerted = evidence, True
 
 
 def send_vip_credential_alert(asset: MonitoredAsset, identity: CredentialIdentity) -> dict:

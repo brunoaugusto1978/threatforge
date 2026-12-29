@@ -12,11 +12,42 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Planned
 
-- Automated dark/deep-web feeds and real-time collection.
+- Automated dark/deep-web feeds and automatic analysis of found domains.
 - k-anonymity breach enrichment.
 - Sending indicators to MISP, and OpenCTI transport.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
+
+## [0.14.0] — 2026-12-29 — Continuous Brand Monitoring
+
+### Added
+
+- Scheduled brand monitoring with the Enterprise 0.14.0 planner: interval per
+  brand, results and failures on the Brands screen, and a `brand-worker` service.
+  Migration `20261229_03_brandmon`.
+- Alerts when a known domain gets worse or returns after a day offline. The
+  `brand_abuse.detected` event has a new `reason` field.
+- State of each finding (online, parked, no address, offline).
+
+### Changed
+
+- Only names that exist become findings. Domains with no address are included,
+  because they can still receive e-mail.
+- Certificate age now uses the oldest certificate still valid, from one search per
+  brand. A renewal is no longer a sign of a new site.
+- A deep scan examines up to 40 names and reports how many are left.
+- `POST /brands/{id}/scan` answers 503 when DNS cannot be trusted.
+
+### Fixed
+
+- The brand name under other endings (`brand.com` for `brand.com.br`) was never
+  checked, and part of the variations was cut from the list.
+- With several official domains, only one, chosen at random, was scanned.
+- Subdomains of official domains were reported as abuse.
+- A quick scan erased the evidence of a deep scan and lowered the verdict.
+- A null MX counted as able to receive e-mail. The default name servers of
+  Namecheap and NameSilo counted as parked. `.br` counted as a scam term.
+- The scan kept a database transaction open while it waited for the network.
 
 ## [0.13.0] — 2026-12-29 — MISP Import
 

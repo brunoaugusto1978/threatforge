@@ -341,6 +341,24 @@ class BrandFinding(Base):
     brand: Mapped[Brand] = relationship(back_populates="findings")
 
 
+class BrandMonitor(Base):
+    """Schedule and last result of the continuous monitoring of one brand."""
+    __tablename__ = "brand_monitor"
+    __table_args__ = (Index("ix_brand_monitor_next", "next_run_at"),)
+
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=12)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
 class InvestigationCase(Base):
     """Caso investigativo (tenant-scoped). Sobrevive a archive/delete/clear de
     brand/finding via ON DELETE SET NULL + finding_snapshot (cadeia de custódia)."""
