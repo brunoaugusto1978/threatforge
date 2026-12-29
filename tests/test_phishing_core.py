@@ -46,6 +46,17 @@ def test_public_addresses_are_accepted():
     assert safe_fetch.is_public_ip(PUBLIC) and safe_fetch.is_public_ip("2606:4700:4700::1111")
 
 
+def test_the_local_search_suffix_is_never_used():
+    asked = []
+
+    def resolver(host, port, type=None):
+        asked.append(host)
+        return _dns(PUBLIC)(host, port)
+    for host in ("gone.example.com", "192.0.2.1", "127.1", "0x7f000001", "2606:4700:4700::1111", "localhost"):
+        safe_fetch.resolve_public(host, 443, resolver)
+    assert asked == ["gone.example.com.", "192.0.2.1", "127.1", "0x7f000001", "2606:4700:4700::1111", "localhost"]
+
+
 def test_mixed_dns_answers_are_refused():
     with pytest.raises(safe_fetch.FetchError) as err:
         safe_fetch.resolve_public("evil.example", 80, _dns(PUBLIC, "127.0.0.1"))

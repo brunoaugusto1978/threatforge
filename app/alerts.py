@@ -35,6 +35,12 @@ REASONS = {"new": "New look-alike domain", "escalated": "The risk of a known dom
            "returned": "A domain that was offline is back"}
 
 
+PAGE = {"phishing_likely": "Page: phishing likely", "suspicious": "Page: suspicious",
+        "inconclusive": "Page: could not be judged, it depends on scripts", "low": "Page: low risk at the home page",
+        "official": "Page: leads to an official site", "unavailable": "Page: did not answer",
+        "not_opened": "Page: not opened, the address is not allowed"}
+
+
 def verdict_rank(verdict: str | None) -> int:
     return _VERDICT_RANK.get(verdict or "", 0)
 
@@ -51,6 +57,8 @@ def _summary(brand: Brand, f: BrandFinding) -> dict:
         "resolves": ev.get("resolves"),
         "age_days": ev.get("age_days"),
         "urlhaus_listed": ev.get("urlhaus_listed"),
+        "page_verdict": (ev.get("page") or {}).get("verdict"),
+        "analysis_id": (ev.get("page") or {}).get("analysis_id"),
         "finding_id": f.id,
     }
 
@@ -105,26 +113,29 @@ def _email(subject: str, body: str) -> None:
 def send_finding_alert(brand: Brand, f: BrandFinding, reason: str = "new") -> dict:
     """Sends a finding alert to all configured channels."""
     s = {**_summary(brand, f), "reason": reason}
-    why = REASONS[reason]
+    why, page = REASONS[reason], PAGE.get(s["page_verdict"], "Page: not opened")
     emoji = _VERDICT_EMOJI.get(f.verdict, "⚪")
-    reasons = "; ".join(x["reason"] for x in (f.score_factors or [])[:4])
+    top = sorted(f.score_factors or [], key=lambda x: -x["points"])[:4]
+    reasons = "; ".join(x["reason"] for x in top)
 
     text = (
         f"{emoji} <b>ThreatForge — Brand abuse</b>\n"
         f"{why}\n"
         f"Brand: <b>{escape(brand.name)}</b>\n"
         f"Domain: <code>{escape(_defang(f.domain))}</code>\n"
-        f"Veredito: <b>{f.verdict.upper()}</b> (score {f.score}/100, "
+        f"Verdict: <b>{f.verdict.upper()}</b> (score {f.score}/100, "
         f"{f.similarity}% similar)\n"
-        f"Motivos: {escape(reasons) or 'n/d'}"
+        f"{page}\n"
+        f"Reasons: {escape(reasons) or 'n/a'}"
     )
     subject = f"[ThreatForge] {f.verdict.upper()} — brand abuse {brand.name}: {_defang(f.domain)}"
     body = (
         f"Possible brand abuse involving {brand.name}. {why}.\n\n"
         f"Domain: {_defang(f.domain)}\n"
-        f"Veredito: {f.verdict} | Score: {f.score}/100 | Similaridade: {f.similarity}%\n"
-        f"Origem: {f.source}\n\n"
-        f"Fatores:\n" + "\n".join(f"- {x['reason']} ({x['source']})" for x in (f.score_factors or []))
+        f"Verdict: {f.verdict} | Score: {f.score}/100 | Similarity: {f.similarity}%\n"
+        f"{page}\n"
+        f"Source: {f.source}\n\n"
+        f"Factors:\n" + "\n".join(f"- {x['reason']} ({x['source']})" for x in (f.score_factors or []))
         + f"\n\nFinding ID: {f.id}. Review it in the dashboard/API before taking any takedown action."
     )
 

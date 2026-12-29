@@ -12,14 +12,33 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Planned
 
-- Automated dark/deep-web feeds and automatic analysis of found domains.
+- Automated dark/deep-web feeds.
 - k-anonymity breach enrichment.
 - Sending indicators to MISP, and OpenCTI transport.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.15.0] — 2026-12-29 — Phishing Check for Look-alike Domains
+
+### Added
+
+- Brand monitoring can open the page of domains with a risk signal and check for
+  phishing before alerting. It is a choice per brand, off for existing monitors.
+  Migration `20261229_04_monpages`.
+- **Check page** in the brand findings (`POST /brands/findings/{id}/page`).
+- `page_verdict` and `analysis_id` in the `brand_abuse.detected` event.
+
+### Changed
+
+- A phishing page makes the domain `malicious` and is kept in a new case. A
+  harmless page does not lower the risk.
+- Telegram and e-mail brand alerts are now entirely in English, tell the page
+  conclusion and list the strongest reasons first.
+
 ### Fixed
 
+- A page check, a takedown re-check and the surface discovery could read another
+  server when a domain no longer existed and the network had a DNS search suffix.
 - A new installation on PostgreSQL did not start since v0.11.0: five boolean
   columns had an invalid default. Existing installations were not affected.
 - A new database is now marked with the current migration, so the next

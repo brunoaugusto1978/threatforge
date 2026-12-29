@@ -120,9 +120,17 @@ def is_public_ip(value: str) -> bool:
     return bool(ip.is_global and not ip.is_multicast and not ip.is_reserved)
 
 
+def absolute(host: str) -> str:
+    """A full domain name with the final dot. Without it, a name that does not exist
+    is tried again with the search suffix of the local network, and the answer would
+    be a different site. Addresses, in any spelling, are left alone."""
+    last = host.rsplit(".", 1)[-1]
+    return host + "." if "." in host and last[:1].isalpha() else host
+
+
 def resolve_public(host: str, port: int, resolver=None) -> str:
     try:
-        infos = (resolver or socket.getaddrinfo)(host, port, type=socket.SOCK_STREAM)
+        infos = (resolver or socket.getaddrinfo)(absolute(host), port, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError):
         raise FetchError("dns_failure") from None
     ips = list(dict.fromkeys(i[4][0] for i in infos))

@@ -5,12 +5,11 @@ sends a notice from here: "notified" records that a person sent it.
 """
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import audit, evidence_store
@@ -20,7 +19,6 @@ from app.models import Brand, PhishingAnalysis, TakedownRequest, utcnow
 from app.phishing import safe_fetch, service, takedown
 
 router = APIRouter(prefix="/phishing", tags=["phishing"], dependencies=[Depends(require_viewer)])
-MAX_PER_MINUTE = 10
 
 
 class AnalyzeIn(BaseModel):
@@ -69,10 +67,7 @@ def _takedown(t: TakedownRequest) -> dict:
 def analyze(payload: AnalyzeIn, request: Request, db: Session = Depends(get_db),
             principal: Principal = Depends(require_analyst), tid: int = Depends(current_tenant_id)):
     brand = _owned(db, Brand, payload.brand_id, tid, "Brand")
-    recent = db.scalar(select(func.count()).select_from(PhishingAnalysis).where(
-        PhishingAnalysis.tenant_id == tid,
-        PhishingAnalysis.created_at >= utcnow() - timedelta(minutes=1))) or 0
-    if recent >= MAX_PER_MINUTE:
+    if service.too_many(db, tid):
         raise HTTPException(status_code=429, detail="Too many analyses. Try again in a minute.")
     url = payload.url.strip().replace("[.]", ".").replace("[:]", ":")
     if url.lower().startswith("hxxp"):
