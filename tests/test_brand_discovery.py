@@ -17,7 +17,7 @@ class Http:
         self.answers, self.calls = answers, []
 
     def get(self, url, params=None, timeout=None):
-        key = (params or {}).get("type") or ("ct" if url == d.CRTSH_URL else "rdap")
+        key = (params or {}).get("type") or {d.CRTSH_URL: "ct", d.RDAP_SERVICES_URL: "iana"}.get(url, "rdap")
         self.calls.append((key, url, params))
         status, body = self.answers.get(key, (502, None))
 
@@ -143,16 +143,34 @@ def test_resolver_codes(monkeypatch):
         fail(socket.EAI_AGAIN)
 
 
+IANA = (200, {"services": [[["br"], ["https://rdap.registry.example/"]], [["com"], ["http://plain.example/"]]]})
+
+
+@pytest.fixture(autouse=True)
+def _no_cached_registries(monkeypatch):
+    monkeypatch.setattr(d, "_registries", {"at": None, "urls": {}})
+
+
+def test_the_registry_of_the_ending_is_asked_and_the_list_is_read_once():
+    http = Http({"iana": IANA, "rdap": (200, {"events": [{"eventAction": "registration", "eventDate": "2024-08-09T12:15:05Z"}]})})
+    assert d.registered_at("a.aurora.com.br", http) == d.registered_at("aurora.com.br", http) == "2024-08-09T12:15:05Z"
+    assert [c[1] for c in http.calls] == [d.RDAP_SERVICES_URL] + ["https://rdap.registry.example/domain/aurora.com.br"] * 2
+    assert d.registered_at("aurora.com", http) is None and d.registered_at("aurora.co", http) is None  # no https service
+    assert d.registered_at("aurora.com.br", Http({"rdap": (404, None)})) is None
+    with pytest.raises(d.SourceError):
+        d.registered_at("aurora.com.br", Http({"rdap": (429, None)}))
+
+
 def test_inspection_uses_real_answers_and_admits_failures(monkeypatch):
     monkeypatch.setattr(d, "RDAP_PAUSE", 0)
-    good = Http({"NS": (200, {"Status": 0, "Answer": [{"type": 2, "data": "NS1.Sedo.com."}]}),
+    good = Http({"iana": IANA, "NS": (200, {"Status": 0, "Answer": [{"type": 2, "data": "NS1.Sedo.com."}]}),
                  "MX": (200, {"Status": 0, "Answer": [{"type": 5, "data": "x.example."}, {"type": 15, "data": "0 ."}]}),
                  "rdap": (200, {"events": [{"eventAction": "registration", "eventDate": "2024-08-09T12:15:05Z"}]})})
     facts = d.inspect("login.aurora.adv.br", d.LIVE, good, deep=True, urlhaus=lambda name: True)
     assert facts == {"unverified": [], "nameservers": ["ns1.sedo.com"], "parked": True, "mx": False,
                      "registered_at": "2024-08-09T12:15:05Z", "urlhaus_listed": True}
-    assert good.calls[2][1].endswith("/aurora.adv.br")
-    bad = d.inspect("aur0ra.com", d.LIVE, Http({}), deep=True, urlhaus=None)
+    assert good.calls[3][1].endswith("/aurora.adv.br")
+    bad = d.inspect("aur0ra.com.br", d.LIVE, Http({}), deep=True, urlhaus=None)
     assert bad == {"unverified": ["nameservers", "mx", "registered_at"]}
     real_mx = Http({"MX": (200, {"Status": 0, "Answer": [{"type": 15, "data": "10 mail.example."}]})})
     assert d.accepts_mail("aur0ra.com", real_mx) is True

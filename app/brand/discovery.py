@@ -17,7 +17,8 @@ from app.brand.typosquat import TLDS, brand_label, generate, split_domain
 
 CRTSH_URL = "https://crt.sh/"
 DOH_URL = "https://dns.google/resolve"
-RDAP_URL = "https://rdap.org/domain/"
+RDAP_SERVICES_URL = "https://data.iana.org/rdap/dns.json"  # which registry answers for each ending
+RDAP_SERVICES_TTL = 24 * 3600
 USER_AGENT = "ThreatForge (open-source CTI; brand-monitor)"
 LIVE, REGISTERED, ABSENT = "live", "registered", "absent"
 WORKERS = 32
@@ -34,6 +35,7 @@ _SECOND_LEVEL = {"com", "net", "org", "gov", "edu", "co", "ac", "mil", "or", "ne
                  "wiki", "bet", "ia", "social", "xyz", "seg"}
 _ABSENT_CODES = {socket.EAI_NONAME}
 _SKIPPED = object()
+_registries: dict = {"at": None, "urls": {}}
 _NO_ADDRESS = getattr(socket, "EAI_NODATA", None)
 
 # Nameservers of parked or for-sale domains. The default nameservers of a registrar
@@ -165,10 +167,28 @@ def accepts_mail(domain: str, http) -> bool:
     return any(record.split()[-1:] not in ([], ["."]) for record in dns_records(domain, "MX", http))
 
 
+def _registry_url(ending: str, http) -> str | None:
+    """Address of the registry, from the IANA list, or None if it has no RDAP service."""
+    if _registries["at"] is None or time.monotonic() - _registries["at"] > RDAP_SERVICES_TTL:
+        status, answer = _get(http, RDAP_SERVICES_URL, timeout=15.0)
+        services = answer.get("services") if status == 200 and isinstance(answer, dict) else None
+        if not services:
+            raise SourceError("no_valid_answer")
+        _registries["urls"] = {name.lower(): next((u for u in urls if u.startswith("https://")), None)
+                               for names, urls in services for name in names}
+        _registries["at"] = time.monotonic()
+    return _registries["urls"].get(ending)
+
+
 def registered_at(domain: str, http) -> str | None:
-    status, answer = _get(http, RDAP_URL + registrable(domain), timeout=12.0)
+    """Asks the registry itself: the shared rdap.org redirector often does not answer."""
+    name = registrable(domain)
+    base = _registry_url(name.rsplit(".", 1)[-1], http)
+    if base is None:
+        return None
+    status, answer = _get(http, f"{base.rstrip('/')}/domain/{name}", timeout=12.0)
     if status == 404:
-        return None  # this ending has no RDAP service
+        return None
     if status != 200 or not isinstance(answer, dict):
         raise SourceError("no_valid_answer")
     for event in answer.get("events") or []:

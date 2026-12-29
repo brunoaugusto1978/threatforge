@@ -154,6 +154,17 @@ def test_a_failed_source_keeps_what_was_known_and_quick_scan_does_not_erase_it(l
     assert after["evidence"]["mx"] is True
 
 
+def test_a_name_with_a_missing_answer_is_examined_again_in_the_next_run(lab):
+    lab.hosts, lab.facts = {"aur0ra.com": "live"}, {"aur0ra.com": {"unverified": ["registered_at"]}}
+    lab.turn()
+    lab.run()
+    lab.facts = {"aur0ra.com": {"unverified": ["urlhaus_listed"]}}  # not configured: no hurry
+    lab.again()
+    assert lab.inspected == ["aur0ra.com"]
+    lab.again()
+    assert lab.inspected == []
+
+
 def test_a_failed_run_changes_nothing_and_is_visible(lab):
     from app.brand.discovery import SourceError
     lab.hosts = {"aur0ra.com": "live"}

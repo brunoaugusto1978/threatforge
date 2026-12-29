@@ -42,6 +42,8 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 - The brand name under other endings (`brand.com` for `brand.com.br`) was never
   checked, and part of the variations was cut from the list.
+- The registration date came from a shared redirector that often did not answer. Each
+  registry is now asked directly, and a missing answer is asked again next time.
 - With several official domains, only one, chosen at random, was scanned.
 - Subdomains of official domains were reported as abuse.
 - A quick scan erased the evidence of a deep scan and lowered the verdict.

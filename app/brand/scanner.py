@@ -62,6 +62,8 @@ def _merge(old: dict, host: dict, facts: dict | None, now: datetime, last_seen: 
         out.update(facts)
         if "mx" in facts or "mx" in facts["unverified"]:
             watch["examined_at"] = now.isoformat()
+            # a source that is not configured is not worth asking again before the usual time
+            watch["incomplete"] = any(key != "urlhaus_listed" for key in facts["unverified"])
     if not out["registered"]:
         out["mx"] = False
     out["age_days"] = discovery.days_since(out.get("registered_at"))
@@ -110,6 +112,8 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
                     queue.append((0, name))
             elif examined is None:
                 queue.append((0 if verdict is None else 1, name))
+            elif evidence["watch"].get("incomplete"):
+                queue.append((3, name))  # after the others, so it cannot take their place
             elif now - examined >= recheck_after(verdict) or (host["state"] == discovery.LIVE
                                                               and not evidence.get("resolves")):
                 queue.append((2, name))

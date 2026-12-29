@@ -10,7 +10,7 @@ or 24 hours and needs Enterprise 0.14.0 with `feeds.realtime` in the license.
 |---|---|
 | DNS (`dns.google`, or the resolver of the server if it cannot be reached) | Up to 2,000 generated names: the brand under other endings, typing errors, look-alike characters and terms common in scams |
 | Name servers and mail servers | Parked domains, and domains able to receive e-mail |
-| `rdap.org` | Registration date |
+| Registry of each ending (RDAP), found in the IANA list | Registration date. Some endings, such as `.co`, have none |
 | URLhaus | Known malicious hosts. Needs `ABUSECH_API_KEY` |
 | `crt.sh` | Other names that contain the brand, from public certificates |
 
@@ -22,6 +22,8 @@ Limits:
   part of a name often fails. The scan continues and the screen says so. While it
   fails, a name that the generator does not predict is not found.
 - Names with accents or other alphabets (`xn--`) are not generated.
+- If a source does not answer about a name, the name is examined again in the next
+  scan.
 - 40 names are examined in detail per scan. The others wait for the next one.
 - A manual scan stops after about 4 minutes and says how many names were left. The
   monitoring has no such limit.
