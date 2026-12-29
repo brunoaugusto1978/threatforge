@@ -95,6 +95,39 @@ _TEXT = {
 }
 
 
+_ANY = r"(.+)"
+_PT_REASONS = [(re.compile(pattern), text) for pattern, text in (
+    (rf"Page title uses the brand: {_ANY}\.", "O título da página usa a marca: {0}."),
+    (rf"Page text uses the brand: {_ANY}\.", "O texto da página usa a marca: {0}."),
+    (r"Loads (\d+) asset\(s\) directly from the brand's official domain\.",
+     "Carrega {0} recurso(s) diretamente do domínio oficial da marca."),
+    (r"Site icon is byte-identical to the official one\.", "O ícone do site é idêntico, byte a byte, ao oficial."),
+    (r"(\d+%) of the comparable text matches the official page\.",
+     "{0} do texto comparável coincide com a página oficial."),
+    (r"(\d+%) of the page structure matches the official page\.",
+     "{0} da estrutura da página coincide com a página oficial."),
+    (r"The page asks for payment card data\.", "A página pede dados de cartão de pagamento."),
+    (r"The page asks for a password\.", "A página pede uma senha."),
+    (r"The page asks for a one-time code\.", "A página pede um código de uso único."),
+    (r"The page asks for a national ID \(CPF/CNPJ\)\.", "A página pede um documento (CPF/CNPJ)."),
+    (rf"Form data is sent to another host: {_ANY}\.", "Os dados do formulário são enviados para outro host: {0}."),
+    (r"Page code sends data to the Telegram Bot API\.", "O código da página envia dados para a API de bots do Telegram."),
+    (r"The page is served from a bare IP address\.", "A página é servida diretamente de um endereço IP."),
+    (r"Host name is (\d+%) similar to an official domain\.", "O nome do host é {0} semelhante a um domínio oficial."),
+    (r"The TLS certificate is not valid for this host\.", "O certificado TLS não é válido para este host."),
+)]
+
+
+def reason_text(reason: str, language: str) -> str:
+    """Factor reasons are stored in English; notices may be in Portuguese."""
+    if language == "pt":
+        for pattern, text in _PT_REASONS:
+            match = pattern.fullmatch(reason)
+            if match:
+                return text.format(*match.groups())
+    return reason
+
+
 def build_notice(*, brand: str, official_domains, url: str, host: str, ip: str,
                  observed_at: datetime, content_sha256: str, factors, language: str = "en") -> tuple[str, str]:
     t = _TEXT.get(language, _TEXT["en"])
@@ -104,7 +137,7 @@ def build_notice(*, brand: str, official_domains, url: str, host: str, ip: str,
              f"{t['seen']}: {as_utc(observed_at):%Y-%m-%d %H:%M:%S}",
              f"{t['hash']}: {content_sha256 or '-'}",
              f"{t['official']}: {', '.join(official_domains)}", "", f"{t['why']}:"]
-    lines += [f"- {f['reason']}" for f in (factors or [])[:12]]
+    lines += [f"- {reason_text(f['reason'], language)}" for f in (factors or [])[:12]]
     lines += ["", t["ask"], "", t["sign"]]
     return t["subject"].format(brand=clean, host=host)[:250], "\n".join(lines)
 

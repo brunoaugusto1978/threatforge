@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import audit
-from app.alerts import dispatch_new_findings, send_finding_alert
+from app.alerts import dispatch_new_findings, queue_finding_event, send_finding_alert
 from app.auth import Principal, current_tenant_id, require_admin, require_analyst, require_viewer
 from app.brand.scanner import scan_brand
 from app.database import get_db
@@ -240,6 +240,7 @@ def resend_alert(finding_id: int, db: Session = Depends(get_db),
                  tid: int = Depends(current_tenant_id)):
     f = _owned_finding(db, finding_id, tid)
     brand = db.get(Brand, f.brand_id)
+    queue_finding_event(db, brand, f, resend=True)
     summary = send_finding_alert(brand, f)
     f.alerted = True
     db.commit()

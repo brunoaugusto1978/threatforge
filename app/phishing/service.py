@@ -9,7 +9,8 @@ from types import SimpleNamespace
 
 from sqlalchemy.orm import Session
 
-from app import evidence_store
+from app import config, evidence_store
+from app.alerting import service as webhooks
 from app.models import (Brand, CaseEvidence, InvestigationCase, PhishingAnalysis,
                         TakedownRequest, utcnow)
 from app.phishing import analyzer, safe_fetch, takedown
@@ -84,7 +85,8 @@ def create_analysis(db: Session, *, tenant_id: int, brand: Brand, url: str,
         tenant_id=tenant_id, brand_id=brand.id, brand_name=brand.name,
         url=res["url"][:2048], final_url=res["final_url"][:2048], host=res["host"][:255],
         ip=res["ip"], http_status=res["http_status"], verdict=res["verdict"], score=res["score"],
-        factors=res["factors"], evidence={**res["facts"], "redirects": res["redirects"]},
+        factors=res["factors"], evidence={**res["facts"], "redirects": res["redirects"],
+                                           "collected_from": config.COLLECTION_ORIGIN},
         content_sha256=res["content_sha256"], error_code=res["error_code"], created_by=actor)
     db.add(row)
     db.flush()
@@ -109,6 +111,11 @@ def create_analysis(db: Session, *, tenant_id: int, brand: Brand, url: str,
             mime_type="text/plain", size_bytes=meta["size"], sha256=meta["sha256"], origin="other",
             description=f"HTML captured from {takedown.defang(row.final_url)}"[:2000],
             storage_backend=meta["backend"], storage_key=stored_key, uploaded_by_user_id=user_id))
+    if row.verdict == "phishing_likely":
+        webhooks.emit(db, tenant_id=tenant_id, event_type="phishing.detected", key=str(row.id), data={
+            "analysis_id": row.id, "case_id": row.case_id, "brand": brand.name, "url": row.url,
+            "final_url": row.final_url, "host": row.host, "ip": row.ip, "verdict": row.verdict,
+            "score": row.score, "content_sha256": row.content_sha256, "factors": row.factors})
     try:
         db.commit()
     except Exception:
@@ -142,6 +149,15 @@ def add_history(row: TakedownRequest, kind: str, actor: str, **detail) -> None:
     row.history = [*(row.history or []), entry][-MAX_HISTORY:]
 
 
+def queue_status_event(db: Session, row: TakedownRequest, previous: str) -> None:
+    """Tell the tenant's webhooks that a takedown moved. The caller commits."""
+    webhooks.emit(db, tenant_id=row.tenant_id, event_type="takedown.status_changed",
+                  key=f"{row.id}:{row.status}:{utcnow().isoformat()}",
+                  data={"takedown_id": row.id, "analysis_id": row.analysis_id, "url": row.url,
+                        "host": row.host, "previous_status": previous, "status": row.status,
+                        "last_outcome": row.last_outcome})
+
+
 def recheck(db: Session, row: TakedownRequest, *, actor: str) -> dict:
     """Observe the URL again and move the takedown forward when justified."""
     analysis = db.get(PhishingAnalysis, row.analysis_id)
@@ -166,7 +182,12 @@ def recheck(db: Session, row: TakedownRequest, *, actor: str) -> dict:
     if row.status in takedown.TERMINAL:
         row.next_check_at = None
     add_history(row, "check", actor, outcome=outcome, http_status=seen["http_status"],
-                error_code=seen["error_code"], status=row.status)
+                error_code=seen["error_code"], status=row.status,
+                collected_from=config.COLLECTION_ORIGIN,
+                redirects=[{"url": r["url"], "status": r["status"]} for r in seen.get("redirects") or []],
+                final_url=seen.get("final_url", ""))
+    if state["changed"]:
+        queue_status_event(db, row, previous)
     db.commit()
     db.refresh(row)
     return {"outcome": outcome, "previous_status": previous, "changed": state["changed"]}

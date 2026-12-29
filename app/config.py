@@ -11,7 +11,7 @@ DATABASE_URL: str = os.environ.get("DATABASE_URL", "sqlite:///./threatforge.db")
 
 # Single source of truth for the app/service version (FastAPI docs, /health, etc).
 # Keep this in sync with the release tag; do not hardcode the version elsewhere.
-APP_VERSION: str = "0.12.1"
+APP_VERSION: str = "0.12.2"
 
 # --- Auth / sessão ---
 # Segredo para assinar JWT. Se vazio, cai no API_KEY (defina um próprio em prod).
@@ -63,6 +63,10 @@ ALERT_MIN_VERDICT: str = os.environ.get("ALERT_MIN_VERDICT", "suspicious")
 # Telegram
 TELEGRAM_BOT_TOKEN: str = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID: str = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+# Free label recorded with every page collection, e.g. "Sao Paulo, corporate network".
+# Pages can answer differently per network, so the evidence says where it was seen from.
+COLLECTION_ORIGIN: str = os.environ.get("THREATFORGE_COLLECTION_ORIGIN", "").strip()[:80]
 
 # Webhook genérico (Slack/Discord/Teams/SIEM) — recebe JSON via POST
 ALERT_WEBHOOK_URL: str = os.environ.get("ALERT_WEBHOOK_URL", "")

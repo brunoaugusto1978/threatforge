@@ -31,6 +31,7 @@ from app.routers import (
     phishing_routes,
     reports,
     tenants_routes,
+    webhook_routes,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -101,6 +102,7 @@ app.include_router(phishing_routes.router)
 app.include_router(cases_routes.router)
 app.include_router(cases_routes.finding_router)
 app.include_router(integrations_routes.router)
+app.include_router(webhook_routes.router)
 app.include_router(collection_routes.router)
 app.include_router(exposure_routes.router)
 app.include_router(timeline_routes.router)

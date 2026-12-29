@@ -1769,7 +1769,7 @@ function phishShow(a) {
     <div style="margin:8px 0">${_phPill(_PH_VERDICT, a.verdict)} score ${esc(a.score)}/100 · brand ${esc(a.brand_name)}</div>
     ${note ? `<div class="muted" style="margin-bottom:8px">${esc(note)}</div>` : ""}${factors}
     <div class="muted" style="font-size:12px;margin-top:10px">IP ${esc(a.ip || "—")} · HTTP ${esc(a.http_status || "—")}
-      · redirects ${esc((ev.redirects || []).length)} · title “${esc(ev.title || "")}”<br>
+      · redirects ${esc((ev.redirects || []).length)} · title “${esc(ev.title || "")}”${ev.collected_from ? ` · seen from ${esc(ev.collected_from)}` : ""}<br>
       SHA-256 <code>${esc(a.content_sha256 || "—")}</code></div>
     <div class="row" style="margin-top:12px">
       ${allow ? `<div><label for="tdLang">Notice language</label><select id="tdLang">
@@ -1798,7 +1798,8 @@ function takedownShow(t) {
   const contacts = (t.contacts || []).map(c => `<code>${esc(c.email)}</code> <span class="muted">(${esc(c.kind)})</span>`).join(" · ")
     || '<span class="muted">No abuse address is published. Look for a report form at the hosting provider.</span>';
   const history = (t.history || []).slice().reverse().map(h => `<div class="factor">${_phWhen(h.at)} · ${esc(h.kind)}
-    ${esc(h.outcome || h.status || "")} ${esc(h.note || h.reason || "")} <span class="muted">${esc(h.actor)}</span></div>`).join("");
+    ${esc(h.outcome || h.status || "")} ${esc(h.note || h.reason || "")} <span class="muted">${esc(h.actor)}${h.collected_from ? ` · seen from ${esc(h.collected_from)}` : ""}</span>
+    ${(h.redirects || []).length ? `<div class="muted">redirects: ${h.redirects.map(r => esc(defang(r.url))).join(" → ")} → ${esc(defang(h.final_url))}</div>` : ""}</div>`).join("");
   $("#phDetail").innerHTML = `<div class="panel"><b>Takedown #${esc(t.id)} — ${esc(defang(t.host))}</b>
     <div style="margin:8px 0">${_phPill(_TD_STATUS, t.status)} ${t.monitor_until ? `<span class="muted">monitored until ${_phWhen(t.monitor_until)}</span>` : ""}</div>
     <div>Abuse contacts: ${contacts}</div>
@@ -2554,6 +2555,17 @@ const ACTIONS = {
   phishTakedown: (id) => phishTakedown(id),
   tdDetail: (id) => takedownDetail(id),
   tdCopy: () => takedownCopy(),
+  whNew: () => webhookForm(),
+  whEdit: (id) => webhookForm(id),
+  whSave: (id) => webhookSave(id),
+  whCancel: () => webhookLoad(),
+  whTest: (id) => webhookAct("POST", `${id}/test`, null, "Test event queued. The result appears in a few seconds.", id),
+  whToggle: (id, btn) => webhookAct("PATCH", id, { enabled: btn.dataset.on !== "1" }, "Webhook updated"),
+  whRotate: (id) => webhookRotate(id),
+  whDelete: (id) => webhookDelete(id),
+  whLog: (id) => webhookDeliveries(id),
+  whRetry: (id, btn) => webhookAct("POST", `${btn.dataset.wh}/deliveries/${id}/retry`, null, "Event queued again", btn.dataset.wh),
+  whCopySecret: () => webhookCopySecret(),
   tdRecheck: (id) => takedownRecheck(id),
   tdNotified: (id) => takedownStatus(id, "notified"),
   tdClose: (id) => takedownStatus(id, "closed"),
@@ -2657,8 +2669,10 @@ async function viewIntegrations() {
   const m = $("#main");
   m.innerHTML = `<h2 class="title">Integrations</h2>
     <p class="muted" style="margin-top:-6px">Connect ThreatForge to external intelligence platforms and authorized inbound collection. Telegram Intelligence is separate from outbound Telegram notifications.</p>
+    <div id="webhookPanel" style="margin-bottom:18px"></div>
     <div id="intgList">loading…</div>
     <div id="telegramManager" style="margin-top:18px"></div>`;
+  webhookLoad();
   let integrations = [], collections = [];
   try {
     [integrations, collections] = await Promise.all([
@@ -2696,6 +2710,110 @@ async function viewIntegrations() {
       </div>`;
     }).join("")
   }</div>`;
+}
+
+// ---------- signed webhooks ----------
+let WEBHOOKS = { webhooks: [], events: {} };
+const _WH_STATUS = { pending: ["Waiting", "#555"], sending: ["Sending", "#555"], delivered: ["Delivered", "#2e7d32"],
+  failed: ["Will retry", "#d9772e"], dead_letter: ["Not delivered", "#c0392b"] };
+const _whStatus = (d) => _phPill(_WH_STATUS, d.status) + (d.error_code ? ` <span class="muted">${esc(d.error_code)}</span>` : "");
+// esc() leaves quotes alone, so attribute values need this one
+const _attr = (v) => esc(v).replace(/"/g, "&quot;");
+
+async function webhookLoad(extra = "") {
+  const box = $("#webhookPanel");
+  if (!box || !can("admin")) return;
+  try { WEBHOOKS = await api("GET", "/webhooks"); }
+  catch (e) { box.innerHTML = `<div class="panel"><b>Signed webhooks</b><div class="muted">${esc(e.message)}</div></div>`; return; }
+  const rows = WEBHOOKS.webhooks.map(w => `<tr><td><b>${esc(w.name)}</b><div class="muted">${esc(w.host)}</div></td>
+    <td>${w.events.map(e => `<div>${esc(WEBHOOKS.events[e] || e)}</div>`).join("")}</td>
+    <td>${w.enabled ? "On" : '<span class="muted">Off</span>'}</td>
+    <td>${w.last_delivery ? `${_whStatus(w.last_delivery)}<div class="muted">${_phWhen(w.last_delivery.created_at)}</div>` : '<span class="muted">none yet</span>'}</td>
+    <td><div class="row">${w.enabled ? actBtn("whTest", w.id, "Send test") : ""}${actBtn("whLog", w.id, "Deliveries")}${actBtn("whEdit", w.id, "Edit")}
+      <button class="sm ghost" data-action="whToggle" data-id="${esc(w.id)}" data-on="${w.enabled ? "1" : "0"}">${w.enabled ? "Turn off" : "Turn on"}</button>
+      ${actBtn("whRotate", w.id, "New secret")}${actBtn("whDelete", w.id, "Delete")}</div></td></tr>`).join("");
+  box.innerHTML = `<div class="panel"><div class="row" style="justify-content:space-between;align-items:center">
+      <b>Signed webhooks</b>${WEBHOOKS.vault_ready ? '<button class="sm" data-action="whNew">Add webhook</button>' : ""}</div>
+    <div class="muted" style="margin:6px 0 10px">Sends alerts to your SIEM, SOAR or ticket system. Each message carries a signature so the receiver can confirm that it came from ThreatForge.</div>
+    ${WEBHOOKS.vault_ready ? "" : '<div class="muted" style="margin-bottom:10px">Not available yet: the server operator must configure the secret vault (<code>THREATFORGE_VAULT_KEY_HOST_FILE</code>).</div>'}
+    ${rows ? `<div style="overflow-x:auto"><table><thead><tr><th>Destination</th><th>Events</th><th>State</th><th>Last delivery</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : (WEBHOOKS.vault_ready ? '<span class="muted">No webhooks yet.</span>' : "")}
+    <div id="whDetail">${extra}</div></div>`;
+}
+
+function webhookForm(id = 0) {
+  const w = WEBHOOKS.webhooks.find(x => x.id === Number(id)) || { name: "", events: Object.keys(WEBHOOKS.events) };
+  $("#whDetail").innerHTML = `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
+    <b>${id ? "Edit webhook" : "Add webhook"}</b>
+    <label for="whName">Name</label><input id="whName" maxlength="80" style="width:100%" value="${_attr(w.name)}">
+    <label for="whUrl">HTTPS address</label><input id="whUrl" autocomplete="off" spellcheck="false" style="width:100%"
+      placeholder="${id ? `Leave empty to keep the current address on ${_attr(w.host)}` : "https://siem.example.com/hooks/threatforge"}">
+    <div style="margin-top:10px">Events</div>
+    ${Object.entries(WEBHOOKS.events).map(([k, label]) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0">
+      <input type="checkbox" class="whEvent" style="width:auto" value="${_attr(k)}" ${w.events.includes(k) ? "checked" : ""}> ${esc(label)}</label>`).join("")}
+    <div class="row" style="margin-top:12px">${actBtn("whSave", id || 0, "Save", "")}<button class="sm ghost" data-action="whCancel">Cancel</button></div></div>`;
+  $("#whName").focus();
+}
+
+async function webhookSave(id) {
+  const body = { name: $("#whName").value.trim(), events: [...document.querySelectorAll(".whEvent:checked")].map(x => x.value) };
+  const url = $("#whUrl").value.trim();
+  if (url) body.url = url;
+  if (!body.name || !body.events.length || (!Number(id) && !url)) { toast("Fill in the name, the address and at least one event", true); return; }
+  try {
+    if (Number(id)) { await api("PATCH", `/webhooks/${id}`, body); toast("Webhook updated"); await webhookLoad(); }
+    else { const w = await api("POST", "/webhooks", body); await webhookLoad(webhookSecretBox(w.signing_secret)); }
+  } catch (e) { toast(typeof e.detail === "string" ? e.message : "Check the values and try again", true); }
+}
+
+function webhookSecretBox(secret) {
+  return `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px"><b>Signing secret</b>
+    <div class="muted" style="margin:4px 0">Copy it to the receiving system now. It will not be shown again.</div>
+    <div class="row"><input id="whSecret" readonly style="flex:1;min-width:220px" value="${_attr(secret)}">
+      <button class="sm" data-action="whCopySecret">Copy</button><button class="sm ghost" data-action="whCancel">Done</button></div></div>`;
+}
+
+async function webhookCopySecret() {
+  try { await navigator.clipboard.writeText($("#whSecret").value); toast("Secret copied"); }
+  catch (_) { $("#whSecret").select(); toast("Press Ctrl+C to copy the selected text", true); }
+}
+
+async function webhookAct(method, path, body, message, logId) {
+  try {
+    await api(method, `/webhooks/${path}`, body || undefined);
+    toast(message); await webhookLoad();
+    if (logId) {
+      await webhookDeliveries(logId);
+      // the worker runs every few seconds; refresh once so the result shows up
+      setTimeout(() => { const log = $("#whLogFor"); if (log && log.dataset.id === String(logId)) webhookDeliveries(logId); }, 9000);
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function webhookRotate(id) {
+  if (!confirm("Create a new signing secret? The current one stops working now, and the receiver must be updated.")) return;
+  try { const r = await api("POST", `/webhooks/${id}/rotate-secret`); await webhookLoad(webhookSecretBox(r.signing_secret)); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function webhookDelete(id) {
+  const w = WEBHOOKS.webhooks.find(x => x.id === Number(id)) || {};
+  if (!confirm(`Delete the webhook "${w.name}"? Events still waiting will not be delivered.`)) return;
+  await webhookAct("DELETE", id, null, "Webhook deleted");
+}
+
+async function webhookDeliveries(id) {
+  const w = WEBHOOKS.webhooks.find(x => x.id === Number(id)) || {};
+  try {
+    const list = await api("GET", `/webhooks/${id}/deliveries`);
+    $("#whDetail").innerHTML = `<div id="whLogFor" data-id="${esc(id)}" style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
+      <div class="row" style="justify-content:space-between"><b>Deliveries: ${esc(w.name)}</b><span class="row">${actBtn("whLog", id, "Refresh")}<button class="sm ghost" data-action="whCancel">Close</button></span></div>
+      ${list.length ? `<div style="overflow-x:auto"><table><thead><tr><th>Created</th><th>Event</th><th>Result</th><th>Attempts</th><th></th></tr></thead><tbody>${list.map(d => `<tr>
+        <td>${_phWhen(d.created_at)}</td><td>${esc(WEBHOOKS.events[d.event] || (d.event === "webhook.test" ? "Test event" : d.event))}</td>
+        <td>${_whStatus(d)}${d.next_attempt_at ? `<div class="muted">next attempt ${_phWhen(d.next_attempt_at)}</div>` : ""}</td><td>${esc(d.attempts)}</td>
+        <td>${["failed", "dead_letter"].includes(d.status) ? `<button class="sm ghost" data-action="whRetry" data-id="${esc(d.id)}" data-wh="${esc(id)}">Send again</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        : '<div class="muted">Nothing sent yet.</div>'}</div>`;
+  } catch (e) { toast(e.message, true); }
 }
 
 function _tgHealthBadge(health) {

@@ -1,6 +1,6 @@
 services:
   api:
-    image: threatforge-enterprise-api:0.12.1-local
+    image: threatforge-enterprise-api:0.12.2-local
 
     build:
       context: .
@@ -21,9 +21,17 @@ services:
       - ${THREATFORGE_ENTERPRISE_PUBLIC_KEY_HOST_FILE}:/run/secrets/threatforge-license-public.pem:ro
       - ${THREATFORGE_TELEGRAM_COLLECTION_BOT_TOKEN_HOST_FILE:-/dev/null}:/run/secrets/telegram-collection-bot-token:ro
 
+  webhook-worker:
+    image: threatforge-enterprise-api:0.12.2-local
+    build:
+      context: .
+      dockerfile: Dockerfile.enterprise
+      args:
+        BASE_IMAGE: community-api:latest
+
   collector:
     profiles: ["telegram-collector"]
-    image: threatforge-enterprise-api:0.12.1-local
+    image: threatforge-enterprise-api:0.12.2-local
     command: ["python", "-m", "app.collection.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -62,7 +70,7 @@ services:
 
   takedown-worker:
     profiles: ["takedown"]
-    image: threatforge-enterprise-api:0.12.1-local
+    image: threatforge-enterprise-api:0.12.2-local
     command: ["python", "-m", "app.phishing.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -71,6 +79,7 @@ services:
       THREATFORGE_ENTERPRISE_PUBLIC_KEY_FILE: /run/secrets/threatforge-license-public.pem
       THREATFORGE_ENTERPRISE_LICENSE_KEY_ID: ${THREATFORGE_ENTERPRISE_LICENSE_KEY_ID}
       THREATFORGE_ENTERPRISE_INSTALLATION_ID: ${THREATFORGE_ENTERPRISE_INSTALLATION_ID}
+      THREATFORGE_COLLECTION_ORIGIN: ${THREATFORGE_COLLECTION_ORIGIN:-}
       THREATFORGE_TAKEDOWN_POLL_INTERVAL: ${THREATFORGE_TAKEDOWN_POLL_INTERVAL:-60}
       THREATFORGE_COLLECTION_HEARTBEAT_FILE: /tmp/threatforge-takedown-heartbeat
       THREATFORGE_COLLECTION_HEARTBEAT_MAX_AGE: "720"
