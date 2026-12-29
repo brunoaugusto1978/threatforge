@@ -56,3 +56,51 @@ jobs:
         run: |
           pip install -r requirements-dev.txt
           python -m pytest tests -q
+
+  fresh-install:
+    name: New installation on PostgreSQL
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: threatforge
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: threatforge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U threatforge"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql+psycopg2://threatforge:ci-only@localhost:5432/threatforge
+      API_KEY: ci-api-key-change-me
+      JWT_SECRET: ci-jwt-secret-change-me
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Start on an empty database
+        run: python -c "import app.main"
+
+      - name: Upgrade right after installing
+        run: |
+          python -m alembic upgrade head
+          python -m alembic current | grep "(head)"
+
+      - name: Run PostgreSQL tests
+        run: |
+          TEST_POSTGRES_URL="$DATABASE_URL" python -m pytest -q tests/test_telegram_analysis_postgres.py

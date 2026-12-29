@@ -1,7 +1,8 @@
 # Migrações (Alembic)
 
-Hoje o app cria as tabelas no startup via `Base.metadata.create_all()`, o que
-cobre **tabelas novas** automaticamente. O Alembic está configurado para gerir
+Hoje o app cria as tabelas no startup (`app/schema.py`), o que cobre **tabelas
+novas** automaticamente. Um banco novo já é marcado com a migração atual, e a
+próxima atualização só precisa de `alembic upgrade head`. O Alembic está configurado para gerir
 **alterações incrementais de schema** (novas colunas, índices, etc.) sem o
 `ALTER TABLE` manual.
 
