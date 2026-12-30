@@ -1,11 +1,11 @@
 # SaaS mode
 
-For one installation that serves several customers over the internet. An installation that
+For one installation that serves several customers over the internet. Needs a ThreatForge
+Enterprise license: Community serves one organization. An installation that
 belongs to one company does not need it.
 
-> **Not ready for real customers yet.** Still missing: two-factor sign-in, password recovery,
-> sign-in limits shared by several servers, resources per customer, and export and deletion of
-> a customer. Use it to prepare and test the environment.
+> **Not ready for real customers yet.** Still missing: resources per customer, and export and
+> deletion of a customer. Use it to prepare and test the environment.
 
 ## What changes
 
@@ -18,6 +18,7 @@ belongs to one company does not need it.
 - **The alert channels of the server are silent.** `SMTP_TO`, `TELEGRAM_CHAT_ID` and
   `ALERT_WEBHOOK_URL` would mix the alerts of all customers. Each customer uses its
   [webhooks](WEBHOOKS.md). Invitations by e-mail continue.
+- **Two-factor sign-in is mandatory** for people ([`ACCOUNT_SECURITY.md`](ACCOUNT_SECURITY.md)).
 - **The first operator comes from the environment**, not from the public screen.
 
 ## Turn on
@@ -34,10 +35,12 @@ THREATFORGE_VAULT_KEY_HOST_FILE=/secure/path/threatforge-vault.key
 BOOTSTRAP_OPERATOR_EMAIL=operator@example.com
 BOOTSTRAP_OPERATOR_PASSWORD=<strong password>
 TRUSTED_PROXY_HOPS=1
+SMTP_HOST=smtp.example.com
+SMTP_FROM=noreply@example.com
 ```
 
 Put an HTTPS proxy in front and do not publish port 8000. The application does not start, and
-says what is wrong, without PostgreSQL, HTTPS, strong secrets and the vault, or with internal
+says what is wrong, without PostgreSQL, HTTPS, strong secrets, the vault and a mail server, or with internal
 networks allowed for webhooks and integrations.
 
 Remove the operator password from `.env` after the first start. Changing `JWT_SECRET` signs

@@ -1,8 +1,9 @@
 """Seat and tenant limits carried by the Enterprise license.
 
-Limits apply only while a valid Enterprise license is active. Community itself
-has no limit, so an expired or missing license never blocks a registration.
-Reaching a limit blocks new seats only; existing users keep their access.
+Community serves one organization, with any number of users. Several organizations
+in one installation need a valid Enterprise license, which sets both limits.
+Reaching a limit blocks new registrations only; who already has access keeps it,
+also after the license expires.
 """
 from __future__ import annotations
 
@@ -16,15 +17,26 @@ from app import config, enterprise_adapter, tenant_guard
 from app.models import Tenant, User
 
 WARN_DAYS = 14
+COMMUNITY_TENANTS = 1
 _LOCK_KEY = 0x54464C49  # "TFLI": serializes seat checks on PostgreSQL
 
 
-def _limit(name: str) -> int | None:
+def _licensed(*, expired: bool = False) -> dict | None:
     if (config.EDITION or "community").lower() != "enterprise":
         return None
     status = enterprise_adapter.get_enterprise_status()
-    if not status.get("valid"):
-        return None
+    return status if status.get("valid") or (expired and status.get("reason") == "expired") else None
+
+
+def can_serve_several_organizations() -> bool:
+    """For the SaaS mode. An expired license must not stop a service that is running."""
+    return _licensed(expired=True) is not None
+
+
+def _limit(name: str) -> int | None:
+    status = _licensed()
+    if status is None:
+        return COMMUNITY_TENANTS if name == "max_tenants" else None
     value = (status.get("limits") or {}).get(name)
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         return None
@@ -50,6 +62,10 @@ def _ensure(db: Session, name: str, count, label: str) -> None:
         db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
     with tenant_guard.platform(db):  # the license covers the whole installation
         used = count(db)
+    if used >= limit and _licensed() is None:
+        raise HTTPException(status_code=402, detail=(
+            "ThreatForge Community serves one organization. To serve several, get ThreatForge Enterprise: "
+            f"{config.THREATFORGE_ENTERPRISE_CONTACT_EMAIL}."))
     if used >= limit:
         raise HTTPException(status_code=402, detail=(
             f"License limit reached: {limit} active {label}. "

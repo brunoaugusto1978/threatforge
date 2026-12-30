@@ -10,6 +10,31 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+### Added
+
+- Two-factor sign-in with an authenticator app and recovery codes, optional or mandatory
+  (`THREATFORGE_REQUIRE_MFA`), and password recovery by e-mail
+  ([`docs/ACCOUNT_SECURITY.md`](docs/ACCOUNT_SECURITY.md)). Migration `20270101_01_account`.
+
+### Changed
+
+- **Community serves one organization**, with any number of users. Registering a second one, or
+  turning on the SaaS mode, needs an Enterprise license. An installation that already has
+  several keeps them.
+- The limit of sign-in attempts is kept in the database: it survives a restart and holds with
+  several servers.
+- SaaS mode also requires the two-factor sign-in, a mail server and `TRUSTED_PROXY_HOPS`.
+
+### Fixed
+
+- The invitation e-mail said "as administrator" for every role.
+
+### Security
+
+- A support operator could send an invitation to an account that already existed, use the link
+  and choose its password: the administrator of an assigned customer, or a platform operator,
+  who lost that role. An invitation no longer opens these accounts.
+
 ### Planned
 
 - Automated dark/deep-web feeds.

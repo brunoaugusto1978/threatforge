@@ -19,6 +19,7 @@ services:
     environment:
       API_KEY: ${API_KEY:?defina API_KEY no .env}
       THREATFORGE_SAAS_MODE: ${THREATFORGE_SAAS_MODE:-false}
+      THREATFORGE_REQUIRE_MFA: ${THREATFORGE_REQUIRE_MFA:-}
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
       ABUSECH_API_KEY: ${ABUSECH_API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}

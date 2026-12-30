@@ -180,6 +180,8 @@ ThreatForge finding → Telegram alert destination
 
 ### Multi-Tenant Architecture
 
+Community serves **one organization**, with any number of users. Several organizations in one installation need ThreatForge Enterprise.
+
 ThreatForge is multi-tenant. Each customer is represented as an isolated tenant. Sensitive tables include `tenant_id`, and tenant-owned queries are scoped by tenant to prevent cross-tenant data exposure.
 
 There are two main access models:
@@ -339,7 +341,7 @@ This first user becomes `platform_admin` and can:
 
 Create the first platform operator through the UI.
 
-Then create two tenants, for example:
+Then create two tenants (with ThreatForge Enterprise; Community accepts one), for example:
 
 ```text
 Customer A
@@ -810,7 +812,9 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 |---|---|---|
 | CTI core (IOCs, scoring, connectors: CISA KEV / URLhaus / MITRE ATT&CK / EPSS) | Yes | Yes |
 | Brand monitoring, typosquat, passive scanner (crt.sh / DNS / RDAP) | Yes | Yes |
-| Multi-tenant isolation, RBAC, audit log, SSO-ready auth | Yes | Yes |
+| Organizations per installation | One | According to the license |
+| SaaS mode | No | Yes |
+| Tenant isolation, RBAC, audit log, SSO-ready auth | Yes | Yes |
 | Exposure Monitoring (DRP): assets, findings, manual/authorized intake, dedup, server-side redaction | Yes | Yes |
 | Phishing page analysis, evidence, takedown notice draft and manual re-check | Yes | Yes |
 | Scheduled takedown follow-up — `takedown.automation` | Locked | Yes |

@@ -1,6 +1,6 @@
 """Rules of an installation that serves several customers over the internet.
 
-``THREATFORGE_SAAS_MODE=true`` turns them on. It is off by default and an
+``THREATFORGE_SAAS_MODE=true`` turns them on, with an Enterprise license. It is off by default and an
 installation that belongs to one company does not need it. With it:
 
 - the database itself separates the customers (:mod:`app.tenant_guard`);
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 
-from app import config, vault
+from app import config, license_limits, vault
 
 _MIN_SECRET = 32
 _NETWORKS = ("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS", "THREATFORGE_WEBHOOK_ALLOWED_NETWORKS")
@@ -24,6 +24,8 @@ _NETWORKS = ("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS", "THREATFORGE_WEBHOOK_AL
 def problems() -> list[str]:
     """What is missing or unsafe. Never includes a value."""
     found = []
+    if not license_limits.can_serve_several_organizations():
+        found.append("it needs a ThreatForge Enterprise license")
     if not config.DATABASE_URL.startswith("postgresql"):
         found.append("DATABASE_URL must be PostgreSQL")
     if not config.COOKIE_SECURE:
@@ -35,6 +37,12 @@ def problems() -> list[str]:
         found.append(f"JWT_SECRET must have at least {_MIN_SECRET} characters and differ from API_KEY")
     if config.API_KEY and len(config.API_KEY) < _MIN_SECRET:
         found.append(f"API_KEY must have at least {_MIN_SECRET} characters")
+    if not config.REQUIRE_MFA:
+        found.append("THREATFORGE_REQUIRE_MFA must not be false")
+    if config.TRUSTED_PROXY_HOPS < 1:
+        found.append("TRUSTED_PROXY_HOPS must be the number of proxies in front (1 or more)")
+    if not (config.SMTP_HOST and config.SMTP_FROM):
+        found.append("SMTP_HOST and SMTP_FROM must be set, for invitations and password recovery")
     if not vault.is_ready():
         found.append("THREATFORGE_VAULT_KEY_FILE must point to a valid key")
     # These open internal networks of the server to every customer at once.
