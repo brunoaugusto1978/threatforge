@@ -2,6 +2,8 @@
 
 Each channel is independent and best-effort: one channel failure does not block the
 other channels nor the scan. Only configured channels (via env) are triggered.
+These channels belong to the server, so in SaaS mode they send nothing: each customer
+receives its alerts through its own webhooks (``queue_*_event``).
 """
 from __future__ import annotations
 
@@ -64,7 +66,7 @@ def _summary(brand: Brand, f: BrandFinding) -> dict:
 
 
 def _telegram(text: str) -> None:
-    if not (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID):
+    if config.SAAS_MODE or not (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID):
         return
     url = f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendMessage"
     try:
@@ -83,7 +85,7 @@ def _telegram(text: str) -> None:
 
 
 def _webhook(payload: dict) -> None:
-    if not config.ALERT_WEBHOOK_URL:
+    if config.SAAS_MODE or not config.ALERT_WEBHOOK_URL:
         return
     try:
         httpx.post(config.ALERT_WEBHOOK_URL, json=payload, timeout=15.0).raise_for_status()
@@ -92,7 +94,7 @@ def _webhook(payload: dict) -> None:
 
 
 def _email(subject: str, body: str) -> None:
-    if not (config.SMTP_HOST and config.SMTP_FROM and config.SMTP_TO):
+    if config.SAAS_MODE or not (config.SMTP_HOST and config.SMTP_FROM and config.SMTP_TO):
         return
     msg = EmailMessage()
     msg["Subject"] = subject

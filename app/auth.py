@@ -17,9 +17,9 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config
+from app import config, tenant_guard
 from app.database import get_db
-from app.models import ApiKey, OperatorTenantAccess, User, utcnow
+from app.models import ApiKey, OperatorTenantAccess, Tenant, User, utcnow
 from app.security import decode_token, verify_api_key
 
 ROLE_RANK = {"viewer": 1, "analyst": 2, "admin": 3}
@@ -93,11 +93,19 @@ def _from_cookie(request: Request, db: Session) -> Principal | None:
                      tenant_id=user.tenant_id, user_id=user.id)
 
 
+def ensure_tenant_active(db: Session, tenant_id: int | None) -> None:
+    """The people and API keys of a suspended customer have no access."""
+    if tenant_id is not None and db.scalar(select(Tenant.status).where(Tenant.id == tenant_id)) != "active":
+        raise HTTPException(status_code=403, detail="The access of this organization is suspended.")
+
+
 def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
     principal = (_from_platform_key(request) or _from_tenant_api_key(request, db)
                  or _from_cookie(request, db))
     if principal is None:
         raise HTTPException(status_code=401, detail="Not authenticated.")
+    if not principal.is_operator:
+        ensure_tenant_active(db, principal.tenant_id)
     return principal
 
 
@@ -158,6 +166,7 @@ def current_tenant_id(
     if not principal.is_operator:
         if principal.tenant_id is None:
             raise HTTPException(status_code=403, detail="Account has no associated tenant.")
+        tenant_guard.enter(db, principal.tenant_id)
         return principal.tenant_id
     if not x_tenant_id or not x_tenant_id.isdigit():
         raise HTTPException(status_code=400,
@@ -166,4 +175,5 @@ def current_tenant_id(
     if not operator_can_access_tenant(db, principal, tid):
         raise HTTPException(status_code=403,
                             detail="Operator has no access to this tenant.")
+    tenant_guard.enter(db, tid)
     return tid

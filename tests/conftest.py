@@ -44,12 +44,17 @@ os.environ.setdefault("JWT_SECRET", "ci-jwt-secret-change-me")
 
 # Optional: run the same tests on PostgreSQL. Everything in this database is deleted.
 _POSTGRES = os.environ.get("TEST_DATABASE_URL", "")
+# Optional, with PostgreSQL: run them behind the barrier of the SaaS mode (app/tenant_guard.py).
+_GUARD = bool(_POSTGRES) and os.environ.get("TEST_TENANT_GUARD") == "1"
 
 
 def _empty_postgres() -> str:
     import sqlalchemy
     engine = sqlalchemy.create_engine(_POSTGRES)
     with engine.begin() as conn:
+        # Each test starts a new application; the connections of the previous ones would add up.
+        conn.execute(sqlalchemy.text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                                     "WHERE datname = current_database() AND pid <> pg_backend_pid()"))
         conn.execute(sqlalchemy.text("SET lock_timeout = '20s'"))
         conn.execute(sqlalchemy.text("DROP SCHEMA public CASCADE"))
         conn.execute(sqlalchemy.text("CREATE SCHEMA public"))
@@ -101,6 +106,12 @@ def fresh_app(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     from app.main import app
     from app import integrations
+
+    if _GUARD:
+        from app import tenant_guard
+        from app.database import engine
+        tenant_guard.install(engine)
+        tenant_guard.ENABLED = True
 
     # Same result with or without the private package installed in this environment.
     integrations._IMPLS.clear()

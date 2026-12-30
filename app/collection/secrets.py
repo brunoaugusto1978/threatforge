@@ -23,10 +23,14 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
+
+from app import config, vault
 
 # Field names that are always secret regardless of channel type.
 _SECRET_FIELD_NAMES: frozenset[str] = frozenset({
@@ -85,9 +89,30 @@ def validate_opaque_ref(ref: str) -> str:
     raise ValueError("unsupported_secret_reference")
 
 
+_vault_of: ContextVar = ContextVar("collection_vault", default=None)
+
+
+@contextmanager
+def tenant_vault(db, tenant_id: int):
+    """Inside it, a provider can read the vault secrets of this customer only."""
+    token = _vault_of.set((db, tenant_id))
+    try:
+        yield
+    finally:
+        _vault_of.reset(token)
+
+
 def resolve_opaque_ref(ref: str) -> str | None:
     """Resolve a supported opaque reference through the configured resolver."""
     value = str(ref or "").strip()
+    if value.startswith(vault.REF_PREFIX):
+        owner = _vault_of.get()
+        try:
+            return vault.load(owner[0], tenant_id=owner[1], ref=value) if owner else None
+        except vault.VaultError:
+            return None
+    if config.SAAS_MODE and value.startswith((ENV_SECRET_REF_PREFIX, FILE_SECRET_REF_PREFIX)):
+        return None  # a secret of the server never serves a customer
     if value.startswith(ENV_SECRET_REF_PREFIX):
         try:
             validate_opaque_ref(value)

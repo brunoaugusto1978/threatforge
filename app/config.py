@@ -11,7 +11,10 @@ DATABASE_URL: str = os.environ.get("DATABASE_URL", "sqlite:///./threatforge.db")
 
 # Single source of truth for the app/service version (FastAPI docs, /health, etc).
 # Keep this in sync with the release tag; do not hardcode the version elsewhere.
-APP_VERSION: str = "0.18.0"
+APP_VERSION: str = "0.19.0"
+
+# One installation for several customers over the internet. See app/saas.py.
+SAAS_MODE: bool = os.environ.get("THREATFORGE_SAAS_MODE", "false").strip().lower() == "true"
 
 # --- Auth / sessão ---
 # Segredo para assinar JWT. Se vazio, cai no API_KEY (defina um próprio em prod).

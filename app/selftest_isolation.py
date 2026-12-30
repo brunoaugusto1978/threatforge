@@ -162,6 +162,10 @@ def run():
     _ok('support is blocked from destructive and administrative actions')
     if not op.patch(f'/tenants/{tb}?status=suspended').status_code == 200:
         raise RuntimeError('selftest check failed: op.patch(f"/tenants/{tb}?status=suspended").status_code == 200')
+    if not (cb.get('/brands').status_code == 403 and TestClient(app).post('/auth/login', json={'email': 'admin@b.com', 'password': _pw('TenantAdminB')}).status_code == 403):
+        raise RuntimeError('selftest check failed: a suspended tenant still has access')
+    if not op.patch(f'/tenants/{tb}?status=active').status_code == 200 or not cb.get('/brands').status_code == 200:
+        raise RuntimeError('selftest check failed: a reactivated tenant has no access')
     _ok('platform admin suspends/reactivates tenant')
     sc.get('/brands', headers={'X-Tenant-Id': str(ta)})
     audit_rows = op.get('/audit', headers={'X-Tenant-Id': str(ta)}).json()

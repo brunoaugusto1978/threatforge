@@ -6,13 +6,18 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.18.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.19.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.18.0.md`](docs/RELEASE_NOTES_v0.18.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.19.0.md`](docs/RELEASE_NOTES_v0.19.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.19.0 — SaaS Foundation
+
+An optional mode for one installation that serves several customers over the internet, with
+the customers also separated by the database. See [`docs/SAAS.md`](docs/SAAS.md).
 
 ### v0.18.0 — Delivery to MISP
 
@@ -259,10 +264,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.18.0`):
+Expected response (version tracks the current release, e.g. `0.19.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.18.0"}
+{"status":"ok","service":"threatforge","version":"0.19.0"}
 ```
 
 The API and UI will be available at:
@@ -643,9 +648,8 @@ case or audit metadata.
 Each alert channel is independent and best-effort. Failure in one channel does not block scans or the other channels.
 
 These variables configure **outbound notifications only**. Authorized inbound
-Telegram Intelligence collection uses an opaque Secret Resolver reference and
-the Enterprise collection worker; the bot token is never entered or returned
-through the Intelligence Workspace.
+Telegram Intelligence collection uses its own bot token, stored encrypted or in a file of
+the server, and the Enterprise collection worker. The token is never returned.
 
 ## Useful Commands
 
@@ -758,7 +762,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.18.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.19.0 Community Preview**.
+ThreatForge v0.19.0 adds the SaaS mode, with the customers separated by the database.
 ThreatForge v0.18.0 adds the delivery of indicators to MISP.
 ThreatForge v0.17.1 completes the undo of imports and makes Telegram findings readable.
 ThreatForge v0.17.0 protects stored leaked passwords and checks them against public breaches.

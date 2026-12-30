@@ -2782,6 +2782,8 @@ const ACTIONS = {
   integrationModalClose: () => integrationModalClose(),
   telegramManage: (_id, btn) => telegramManage(btn.dataset.locked === "1"),
   telegramAddConnection: () => telegramAddConnection(),
+  telegramSaveConnection: () => telegramSaveConnection(),
+  telegramCancelConnection: () => { $("#tgForm").innerHTML = ""; },
   telegramTestConnection: (id) => telegramTestConnection(id),
   telegramToggleConnection: (id, btn) => telegramToggleConnection(id, btn.dataset.enabled === "1"),
   telegramAddSource: (id) => telegramAddSource(id),
@@ -3115,7 +3117,7 @@ async function telegramManage(locked) {
     </tr>`).join("") : '<tr><td colspan="5" class="muted">No authorized source configured.</td></tr>';
     return `<div class="panel" style="margin-top:12px">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><b>${esc(conn.name)}</b> <span class="muted">@${esc(conn.bot_username || "unverified")}</span></div>${_tgHealthBadge(conn.health)}</div>
-      <div class="muted" style="font-size:12px;margin-top:6px">Credential reference: ${conn.credential_configured ? "configured" : "missing"}; cursor: ${conn.cursor_configured ? "active" : "not started"}</div>
+      <div class="muted" style="font-size:12px;margin-top:6px">Token: ${conn.credential_configured ? "configured" : "missing"}; cursor: ${conn.cursor_configured ? "active" : "not started"}</div>
       ${_tgConnectionTelemetry(conn)}
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         <button class="sm ghost" data-action="telegramTestConnection" data-id="${conn.id}">Test connection</button>
@@ -3124,20 +3126,38 @@ async function telegramManage(locked) {
       </div>
       <table style="margin-top:12px"><thead><tr><th>Source</th><th>Chat ID</th><th>Kind</th><th>Status</th><th></th></tr></thead><tbody>${sourceRows}</tbody></table>
     </div>`;
-  }).join("") : '<div class="panel"><p class="muted">No Telegram connection configured. Add an opaque environment secret reference; never paste the bot token into ThreatForge.</p></div>';
-  host.innerHTML = `<div class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><h3 style="margin:0">Telegram Intelligence sources</h3><p class="muted" style="margin:4px 0 0">Control plane for authorized Bot API connections and sources. Collected evidence is reviewed in the Intelligence Workspace.</p></div><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="sm ghost" data-action="dashGotoIntelligence">Open Intelligence workspace</button>${can("admin") ? '<button class="sm" data-action="telegramAddConnection">Add connection</button>' : ""}</div></div></div>${rows}`;
+  }).join("") : '<div class="panel"><p class="muted">No Telegram connection configured. Add one with the token that @BotFather gave you.</p></div>';
+  host.innerHTML = `<div class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><h3 style="margin:0">Telegram Intelligence sources</h3><p class="muted" style="margin:4px 0 0">Control plane for authorized Bot API connections and sources. Collected evidence is reviewed in the Intelligence Workspace.</p></div><div style="display:flex;gap:7px;flex-wrap:wrap"><button class="sm ghost" data-action="dashGotoIntelligence">Open Intelligence workspace</button>${can("admin") ? '<button class="sm" data-action="telegramAddConnection">Add connection</button>' : ""}</div></div><div id="tgForm"></div></div>${rows}`;
 }
 
 async function telegramAddConnection() {
-  const name = prompt("Connection name", "Telegram intelligence bot");
-  if (!name) return;
-  const ref = prompt("Opaque bot-token reference", "secretref://file/telegram-collection-bot-token");
-  if (!ref) return;
+  let info = {};
+  try { [info] = await api("GET", "/collection/catalog"); } catch (e) { toast(e.message, true); return; }
+  const box = $("#tgForm");
+  if (!box) return;
+  box.innerHTML = `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px"><b>Add connection</b>
+    <label for="tgName">Name</label><input id="tgName" maxlength="80" style="width:100%" value="Telegram intelligence bot">
+    ${info.vault_ready ? `<label for="tgToken">Bot token</label>
+      <input id="tgToken" type="password" autocomplete="off" spellcheck="false" style="width:100%">
+      <div class="muted" style="font-size:12px;margin-top:4px">Stored encrypted. It is never shown again.</div>`
+      : '<div class="muted" style="margin-top:10px">To type the token here, the server operator must configure the secret vault.</div>'}
+    ${info.server_secrets ? `<details style="margin-top:10px"${info.vault_ready ? "" : " open"}><summary>Use a token file of the server</summary>
+      <label for="tgRef">Reference</label>
+      <input id="tgRef" autocomplete="off" spellcheck="false" style="width:100%" placeholder="secretref://file/telegram-collection-bot-token">
+      <div class="muted" style="font-size:12px;margin-top:4px">Only while this server has a single customer.</div></details>` : ""}
+    <div class="row" style="margin-top:12px"><button class="sm" data-action="telegramSaveConnection">Save</button><button class="sm ghost" data-action="telegramCancelConnection">Cancel</button></div></div>`;
+  $("#tgName").focus();
+}
+
+async function telegramSaveConnection() {
+  const value = (id) => ($(id) ? $(id).value.trim() : "");
+  const name = value("#tgName"), token = value("#tgToken"), ref = value("#tgRef");
+  if (!name || !token === !ref) { toast(token && ref ? "Use the token or the file, not both" : "Fill in the name and the bot token", true); return; }
   try {
-    await api("POST", "/collection/connections", {name, provider:"telegram", bot_token_ref:ref, poll_timeout_seconds:20});
+    await api("POST", "/collection/connections", {name, provider:"telegram", poll_timeout_seconds:20, ...(token ? {bot_token:token} : {bot_token_ref:ref})});
     toast("Telegram connection created. Test it before collection.");
     telegramManage(false);
-  } catch (e) { toast(e.message || "Failed to create connection", true); }
+  } catch (e) { toast(typeof e.detail === "string" ? e.message : "Check the values and try again", true); }
 }
 
 async function telegramTestConnection(id) {

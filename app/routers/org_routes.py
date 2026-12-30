@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, sectors
+from app import audit, config, sectors
 from app.auth import (
     Principal,
     current_tenant_id,
@@ -56,6 +56,9 @@ def bootstrap_operator(payload: AdminBootstrap, request: Request, response: Resp
                        db: Session = Depends(get_db)):
     """Creates the first user: the platform OPERATOR. Public only while
     there are no users."""
+    if config.SAAS_MODE:
+        raise HTTPException(status_code=403, detail=(
+            "Set BOOTSTRAP_OPERATOR_EMAIL and BOOTSTRAP_OPERATOR_PASSWORD to create the first operator."))
     if _user_count(db) > 0:
         raise HTTPException(status_code=409, detail="Platform already initialized.")
     op = User(email=payload.email, hashed_password=hash_password(payload.password),

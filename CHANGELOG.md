@@ -17,6 +17,36 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.19.0] — 2026-12-30 — SaaS Foundation
+
+### Added
+
+- `THREATFORGE_SAAS_MODE`, off by default, for one installation that serves several customers
+  over the internet ([`docs/SAAS.md`](docs/SAAS.md)). The application does not start with an
+  unsafe configuration.
+- In this mode, PostgreSQL also separates the customers (row-level security): a request only
+  reaches the rows of its customer, even if a query forgets the filter.
+- The Telegram bot token can be typed in the screen. It is stored encrypted and bound to the
+  customer.
+
+### Security
+
+- An administrator of a customer could connect Telegram with the name of a secret of the
+  server and use the bot of another customer. This is refused when the server has more than
+  one customer and always in SaaS mode.
+- In SaaS mode, the alert channels of the server send nothing, because they would mix the
+  alerts of all customers.
+- A suspended customer kept access through its users and API keys, and its Telegram
+  collection continued. Both now stop.
+
+### Fixed
+
+- A password change is recorded in the audit of the customer.
+
+### Changed
+
+- Enterprise 0.18 rejects this version: upgrade both packages together.
+
 ## [0.18.0] — 2026-12-30 — Delivery to MISP
 
 ### Added

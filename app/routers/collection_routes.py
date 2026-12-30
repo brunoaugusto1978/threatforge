@@ -11,18 +11,18 @@ from datetime import timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from pydantic import BaseModel, Field, SecretStr, field_validator
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, features
+from app import audit, config, features, tenant_guard, vault
 from app.auth import (
     Principal, current_tenant_id, require_admin, require_analyst, require_viewer,
 )
-from app.collection import registry, runtime, service
+from app.collection import registry, runtime, secrets, service
 from app.database import get_db
 from app.models import (
-    CollectionEvent, CollectionSource, CollectionSourceTestRequest, utcnow,
+    CollectionEvent, CollectionSource, CollectionSourceTestRequest, Tenant, utcnow,
 )
 
 router = APIRouter(
@@ -35,8 +35,12 @@ router = APIRouter(
 class ConnectionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     provider: Literal["telegram"] = "telegram"
-    bot_token_ref: str = Field(
-        description="Opaque secret reference; never a Telegram token value."
+    bot_token: SecretStr | None = Field(
+        default=None, description="Token of the bot. Stored encrypted and never returned."
+    )
+    bot_token_ref: str | None = Field(
+        default=None,
+        description="Reference to a secret of the server; never a Telegram token value.",
     )
     poll_timeout_seconds: int = Field(default=20, ge=1, le=50)
     allowed_updates: list[str] = Field(
@@ -50,7 +54,9 @@ class ConnectionCreate(BaseModel):
 
     @field_validator("name", "bot_token_ref")
     @classmethod
-    def _strip_required(cls, value: str) -> str:
+    def _strip_required(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         value = value.strip()
         if not value:
             raise ValueError("value cannot be blank")
@@ -140,6 +146,24 @@ def _gate() -> None:
     features.ensure_enabled(features.Feature.COLLECTION_TELEGRAM)
 
 
+def _connection_secrets(db: Session, payload: ConnectionCreate) -> dict[str, dict[str, str]]:
+    """Where the token comes from: typed by the customer, or a secret of the server."""
+    token = payload.bot_token.get_secret_value().strip() if payload.bot_token else ""
+    if bool(token) == bool(payload.bot_token_ref):
+        raise HTTPException(status_code=422, detail="Enter the bot token.")
+    if token:
+        if not vault.is_ready():
+            raise HTTPException(status_code=409, detail="The secret vault is not configured on this server.")
+        return {"secret_values": {"bot_token": token}}
+    # A reference works for anyone who knows its name, so it cannot be offered to several customers.
+    with tenant_guard.platform(db):
+        customers = db.scalar(select(func.count()).select_from(Tenant)) or 0
+    if config.SAAS_MODE or customers > 1:
+        raise HTTPException(status_code=403, detail=(
+            "A secret of the server cannot be used when it serves several customers. Enter the bot token."))
+    return {"secret_refs": {"bot_token": payload.bot_token_ref or ""}}
+
+
 def _bootstrap_provider() -> Any:
     provider = registry.providers.get("telegram")
     if provider is None:
@@ -198,6 +222,8 @@ def collection_catalog():
         "analysis_feature": features.Feature.ANALYSIS_TELEGRAM.value,
         "premium": True,
         "enabled": enabled,
+        "vault_ready": vault.is_ready(),
+        "server_secrets": not config.SAAS_MODE,
         "description": (
             "Authorized inbound collection from a controlled Telegram group. "
             "Separate from outbound Telegram alert notifications."
@@ -236,6 +262,7 @@ def create_connection(
 ):
     _gate()
     _bootstrap_provider()
+    credential = _connection_secrets(db, payload)
     try:
         row = service.create_connection(
             db,
@@ -246,10 +273,13 @@ def create_connection(
                 "poll_timeout_seconds": payload.poll_timeout_seconds,
                 "allowed_updates": payload.allowed_updates,
             },
-            secret_refs={"bot_token": payload.bot_token_ref},
+            **credential,
             actor=principal.subject,
         )
         db.commit()
+    except vault.VaultError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"The token was not stored: {exc.code}") from None
     except ValueError as exc:
         db.rollback()
         raise HTTPException(
@@ -328,7 +358,8 @@ def test_connection(
     if not secret_ref:
         raise HTTPException(status_code=409, detail="Credential reference is missing.")
     try:
-        result = provider.test_connection(secret_ref, row.config_json or {})
+        with secrets.tenant_vault(db, tid):
+            result = provider.test_connection(secret_ref, row.config_json or {})
     except Exception as exc:
         diagnostic = runtime.provider_diagnostic(exc)
         result = None
