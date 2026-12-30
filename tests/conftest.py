@@ -42,6 +42,20 @@ for _name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "SMTP_TO",
 os.environ.setdefault("API_KEY", "ci-api-key-change-me")
 os.environ.setdefault("JWT_SECRET", "ci-jwt-secret-change-me")
 
+# Optional: run the same tests on PostgreSQL. Everything in this database is deleted.
+_POSTGRES = os.environ.get("TEST_DATABASE_URL", "")
+
+
+def _empty_postgres() -> str:
+    import sqlalchemy
+    engine = sqlalchemy.create_engine(_POSTGRES)
+    with engine.begin() as conn:
+        conn.execute(sqlalchemy.text("SET lock_timeout = '20s'"))
+        conn.execute(sqlalchemy.text("DROP SCHEMA public CASCADE"))
+        conn.execute(sqlalchemy.text("CREATE SCHEMA public"))
+    engine.dispose()
+    return _POSTGRES
+
 
 def _pw(label: str) -> str:
     """Deterministic synthetic password meeting the app's complexity policy.
@@ -72,7 +86,7 @@ def fresh_app(monkeypatch, tmp_path):
     _purge_app_modules()
 
     db_path = tmp_path / "threatforge_test.db"
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setenv("DATABASE_URL", _empty_postgres() if _POSTGRES else f"sqlite:///{db_path}")
     monkeypatch.setenv("JWT_SECRET", _pw("JwtSecret"))
     monkeypatch.setenv("API_KEY", "")
     monkeypatch.setenv("BOOTSTRAP_OPERATOR_EMAIL", "")

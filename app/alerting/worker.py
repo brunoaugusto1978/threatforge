@@ -8,6 +8,7 @@ import time
 from app import vault
 from app.alerting import service
 from app.collection import healthcheck
+from app.integrations import passwords
 
 LOG = logging.getLogger("threatforge.webhooks.worker")
 PURGE_EVERY = 6 * 3600
@@ -45,6 +46,8 @@ def main() -> int:
             if time.monotonic() - last_purge > PURGE_EVERY or last_purge == 0.0:
                 with SessionLocal() as db:
                     service.purge(db)
+                    passwords.purge(db)
+                    db.commit()
                 last_purge = time.monotonic()
         except Exception as exc:
             LOG.error("webhook cycle failed error_type=%s", type(exc).__name__)

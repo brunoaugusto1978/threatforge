@@ -695,7 +695,7 @@ CREDENTIAL_IDENTITY_STATUS = ("new", "reviewing", "mitigated", "closed")
 
 class CredentialIdentity(Base):
     """Consolida os leaks de um e-mail (tenant-scoped). Nunca senha em claro:
-    guarda só os hashes de senha distintos (para contagem/reuso)."""
+    guarda só as referências distintas (``app.password_ref``), para contagem/reuso."""
     __tablename__ = "credential_identity"
     __table_args__ = (
         CheckConstraint("status IN ('new','reviewing','mitigated','closed')",
@@ -713,7 +713,7 @@ class CredentialIdentity(Base):
     email: Mapped[str] = mapped_column(String(320))
     domain: Mapped[str | None] = mapped_column(String(255), nullable=True)
     leak_count: Mapped[int] = mapped_column(Integer, default=0)
-    password_hashes: Mapped[list] = mapped_column(JSON, default=list)  # sha256 distintos
+    password_hashes: Mapped[list] = mapped_column(JSON, default=list)  # password references
     sources: Mapped[list] = mapped_column(JSON, default=list)
     stealer_families: Mapped[list] = mapped_column(JSON, default=list)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -1080,6 +1080,30 @@ class AlertOutbox(Base):
 # ---------------------------------------------------------------------------
 # Phishing analysis and takedown (v0.12.0)
 # ---------------------------------------------------------------------------
+class PasswordKey(Base):
+    """The key of the references of leaked passwords, encrypted (``app.password_ref``). One row."""
+    __tablename__ = "password_key"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    key_id: Mapped[str] = mapped_column(String(16))
+    sealed: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PasswordCheck(Base):
+    """A leaked password waiting for the breach check. Sealed, and deleted after the answer."""
+    __tablename__ = "password_check"
+    __table_args__ = (UniqueConstraint("finding_id", name="uq_password_check_finding"),
+                      Index("ix_password_check_connection", "connection_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    connection_id: Mapped[int] = mapped_column(ForeignKey("integration_connections.id", ondelete="CASCADE"))
+    finding_id: Mapped[int] = mapped_column(ForeignKey("exposure_finding.id", ondelete="CASCADE"))
+    key_id: Mapped[str] = mapped_column(String(16))
+    sealed: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VaultSecret(Base):
     """A secret sealed by ``app.vault``. The master key is never in the database."""
     __tablename__ = "vault_secret"

@@ -2678,6 +2678,8 @@ const ACTIONS = {
   iocDetail: (id) => iocDetail(id),
   iocPage: (offset) => loadIocs(offset),
   intgSync: (_id, btn) => integrationSync(btn.dataset.name),
+  pwnedOn: () => pwnedSwitch(true),
+  pwnedOff: () => pwnedSwitch(false),
   intgRemove: (_id, btn) => integrationRemove(btn.dataset.name, btn.dataset.title),
   phishAnalyze: () => phishAnalyze(),
   phishDetail: (id) => phishDetail(id),
@@ -2841,8 +2843,11 @@ async function viewIntegrations() {
       else if (it.surface === "collection") {
         btn = `<button class="sm ghost" data-action="telegramManage" data-locked="${locked ? "1" : "0"}">${locked ? "Manage (Enterprise)" : "Manage sources"}</button>`;
       } else {
-        btn = `<button class="sm ghost" data-action="integrationConfigure" data-name="${esc(it.name)}" data-locked="${locked ? "1" : "0"}">${locked ? "Configure (Enterprise)" : "Configure"}</button>`;
-        if (links[it.name]) btn += ` ${links[it.name].ready ? `<button class="sm ghost" data-action="intgSync" data-name="${esc(it.name)}">Sync now</button>` : ""}
+        if (it.name === "pwned" && !locked) btn = links.pwned
+          ? '<button class="sm ghost" data-action="pwnedOff">Turn off</button>'
+          : '<button class="sm" data-action="pwnedOn">Turn on</button>';
+        else btn = `<button class="sm ghost" data-action="integrationConfigure" data-name="${esc(it.name)}" data-locked="${locked ? "1" : "0"}">${locked ? "Configure (Enterprise)" : "Configure"}</button>`;
+        if (links[it.name] && it.name !== "pwned") btn += ` ${links[it.name].ready ? `<button class="sm ghost" data-action="intgSync" data-name="${esc(it.name)}">Sync now</button>` : ""}
           <button class="sm ghost" data-action="intgRemove" data-name="${esc(it.name)}" data-title="${esc(it.title)}">Disconnect</button>`;
       }
       return `<div class="panel" style="display:flex;flex-direction:column;gap:8px">
@@ -2850,7 +2855,7 @@ async function viewIntegrations() {
           <b>${esc(it.title)}</b>${badge}
         </div>
         <div class="muted" style="font-size:13px">${esc(it.description || "")}</div>
-        <div>${caps}</div>${links[it.name] ? integrationStatus(links[it.name]) : ""}
+        <div>${caps}</div>${links[it.name] ? (it.name === "pwned" ? pwnedStatus(links.pwned) : integrationStatus(links[it.name])) : ""}
         <div class="row" style="margin-top:auto;gap:6px">${btn}</div>
       </div>`;
     }).join("")
@@ -2862,7 +2867,8 @@ const _INTG_ERRORS = { access_denied: "The server refused the key, or its user h
   delivery_refused: "The server refused the content.", not_a_misp_server: "The address did not answer as a MISP server.",
   dns_failure: "The server name was not found.", address_not_allowed: "Internal address. The server operator must allow this network.",
   certificate_invalid: "The certificate is not trusted.", connection_failed: "The server did not accept the connection.",
-  timeout: "The server took too long to answer.", ioc_limit_reached: "The indicator limit of this tenant was reached." };
+  timeout: "The server took too long to answer.", service_unavailable: "The service is not available now.",
+  unexpected_answer: "The service did not answer as expected. A proxy may be changing the answer.", ioc_limit_reached: "The indicator limit of this tenant was reached." };
 const _SKIP_LABEL = { warninglist: "known false positives", unsupported_type: "types not imported", invalid_value: "invalid values",
   not_for_detection: "not for detection", low_score: "below the minimum score", no_longer_valid: "no longer valid",
   combined_pattern: "conditions that only work together", without_reference: "without reference" };
@@ -2884,6 +2890,23 @@ function integrationStatus(link) {
     lines.push(`<div class="muted">${esc(r.read)} read · ${esc(r.new_iocs)} new indicators · ${esc(r.withdrawn)} no longer listed${skipped ? ` · skipped: ${esc(skipped)}` : ""}</div>`);
   }
   return `<div style="font-size:13px">${lines.join("")}</div>`;
+}
+function pwnedStatus(link) {
+  const s = link.sync || {}, r = s.result;
+  const lines = [];
+  if (s.error_code) lines.push(`<div class="err">${esc(_INTG_ERRORS[s.error_code] || `The check failed (${s.error_code}).`)} ThreatForge will try again.</div>`);
+  if (s.waiting) lines.push(`<div>${esc(s.waiting)} waiting to be checked</div>`);
+  if (r) lines.push(`<div>Last check: ${_phWhen(s.last_success_at)}</div><div class="muted">${esc(r.checked)} checked · ${esc(r.seen)} seen in public breaches</div>`);
+  else if (!s.waiting && !s.error_code) lines.push('<div class="muted">On. Passwords are checked when you import a leak.</div>');
+  return `<div style="font-size:13px">${lines.join("")}</div>`;
+}
+async function pwnedSwitch(on) {
+  if (!on && !confirm("Turn off the breach check? Results already found stay. Passwords waiting for an answer are discarded.")) return;
+  try {
+    await api(on ? "POST" : "DELETE", "/integrations/pwned/connections", on ? {} : undefined);
+    toast(on ? "Breach check turned on" : "Breach check turned off");
+    viewIntegrations();
+  } catch (e) { toast(e.message, true); }
 }
 async function integrationSync(name) {
   try {
@@ -3798,20 +3821,26 @@ const _FIELD_META = {
   person_label: ["\ud83d\udc64", "Person"], platform: ["\ud83d\udccd", "Platform"],
   exposure_kind: ["\ud83c\udff7\ufe0f", "Kind"],
   password_masked: ["\ud83d\udd11", "Password (masked)"],
-  password_sha256: ["#\ufe0f\u20e3", "Password hash"],
+  password_ref: ["#\ufe0f\u20e3", "Password reference"],
+  password_seen: ["\ud83d\udd13", "Public breaches"],
   secret_masked: ["\ud83d\udd11", "Secret (masked)"],
   fingerprint: ["#\ufe0f\u20e3", "Secret fingerprint"],
   stealer_family: ["\ud83e\udda0", "Stealer"], breach_name: ["\ud83d\udca5", "Breach"],
   line_source: ["\ud83d\udcc4", "Source line"], sightings: ["\ud83d\udc41\ufe0f", "Sightings"],
 };
 const _FIELD_ORDER = ["person_label", "email", "domain", "url", "url_defanged", "platform",
-  "exposure_kind", "password_masked", "password_sha256", "secret_masked", "fingerprint",
+  "exposure_kind", "password_masked", "password_seen", "password_ref", "secret_masked", "fingerprint",
   "stealer_family", "breach_name", "line_source", "sightings"];
 
 // Fields that already have a dedicated, richer renderer elsewhere and must
 // never be dumped as a raw string here (that's how "[object Object]" leaked
 // into Exposure > Findings: risk_breakdown is {score, band, factors}).
-const _DETAIL_HIDDEN_FIELDS = new Set(["risk_breakdown"]);
+const _DETAIL_HIDDEN_FIELDS = new Set(["risk_breakdown", "password_checked_at"]);
+
+function passwordSeenText(count) {
+  const n = Number(count) || 0;
+  return n ? `password seen ${n.toLocaleString("en-US")} time${n === 1 ? "" : "s"}` : "password not found";
+}
 
 // Safe scalar/object/array formatter used by prettyDetail. Never returns
 // "[object Object]": objects are rendered as "key: value" pairs, arrays as
@@ -3839,12 +3868,12 @@ function prettyDetail(detail) {
   if (!ordered.length) return '<span class="muted">no detail</span>';
   const items = ordered.map(k => {
     const meta = _FIELD_META[k] || ["\u2022", k];
-    const mono = (k.includes("hash") || k.includes("sha") || k === "fingerprint")
+    const mono = (k.includes("hash") || k.includes("sha") || k === "fingerprint" || k === "password_ref")
       ? "font-family:monospace;font-size:11px" : "";
     return `<div style="display:flex;gap:6px;align-items:baseline;min-width:210px">
       <span>${meta[0]}</span>
       <span class="muted" style="font-size:12px">${esc(meta[1])}</span>
-      <span style="${mono}">${esc(formatDetailValue(d[k]))}</span></div>`;
+      <span style="${mono}">${esc(k === "password_seen" ? passwordSeenText(d[k]) : formatDetailValue(d[k]))}</span></div>`;
   }).join("");
   return `<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:4px">${items}</div>`;
 }
@@ -4288,8 +4317,8 @@ async function credDossier(hash) {
   const reuse = (ident.reuse_count > 0) ? _pill("reuse " + ident.reuse_count + " (+" + ident.reuse_risk + ")", "#8e44ad", "#fff") : "";
   const risk = _pill("risk " + (ident.max_risk || 0), _RISK_COLOR[band], "#fff");
   const fHtml = findings.length ? findings.map(f => {
-    const det = Object.entries(f.detail || {}).filter(([k]) => k !== "risk_breakdown")
-      .map(([k, v]) => `<span class="muted" style="font-size:12px;margin-right:10px"><b>${esc(k)}</b>: ${esc(String(v))}</span>`).join("");
+    const det = Object.entries(f.detail || {}).filter(([k]) => !_DETAIL_HIDDEN_FIELDS.has(k))
+      .map(([k, v]) => `<span class="muted" style="font-size:12px;margin-right:10px"><b>${esc(k)}</b>: ${esc(k === "password_seen" ? passwordSeenText(v) : formatDetailValue(v))}</span>`).join("");
     return `<div style="padding:5px 0;border-bottom:1px solid var(--line)">
       <span class="muted" style="font-size:11px">${esc((f.created_at || "").slice(0, 16).replace("T", " "))} · ${esc(f.source)} · risk ${esc(f.risk_score)}</span>
       <div style="margin-top:2px">${det}</div></div>`;

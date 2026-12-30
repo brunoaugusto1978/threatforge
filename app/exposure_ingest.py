@@ -3,7 +3,8 @@ dedup → redact, plus field classification and PII masking by role.
 
 Security invariants:
 - Secrets/credentials are NEVER stored or returned in plaintext. On ingestion,
-  passwords/tokens/secrets are reduced to SHA-256 fingerprint + partial mask.
+  passwords/tokens/secrets are reduced to a keyed reference (``app.password_ref``)
+  and a partial mask, also inside nested objects.
 - No outbound network, no premium SDKs. Local parsers only.
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 from typing import Iterable
 
 # ---------------------------------------------------------------------------
@@ -25,7 +27,7 @@ _FIELD_CLASS = {
     "phone": PII, "url": PUBLIC, "url_defanged": PUBLIC, "domain": PUBLIC,
     "platform": PUBLIC, "exposure_kind": PUBLIC, "stealer_family": PUBLIC,
     "breach_name": PUBLIC, "line_source": PUBLIC,
-    "password": CREDENTIAL, "password_masked": CREDENTIAL, "password_sha256": CREDENTIAL,
+    "password": CREDENTIAL, "password_masked": CREDENTIAL, "password_ref": CREDENTIAL,
     "token": SECRET, "api_key": SECRET, "secret": SECRET, "private_key": SECRET,
     "fingerprint": SECRET,
 }
@@ -39,6 +41,14 @@ _PLAINTEXT_SECRET_KEYS = {"password", "token", "api_key", "secret", "private_key
 # valores que NUNCA são retidos (nem hash) — dados sensíveis de stealer log
 _DROP_KEYS = {"cookie", "cookies", "session", "sessions", "autofill", "card", "cc",
               "cvv", "wallet", "crypto_wallet", "seed_phrase"}
+
+
+_PASSWORD_KEYS = {"password", "passwd", "pwd", "pass", "passphrase", "senha", "plain_password",
+                  "password_plain", "password_plaintext", "clear_password"}
+_TOKEN_KEYS = {"token", "api_key", "secret", "private_key", "auth_key", "client_secret"}
+# Hashes that came with the leak. They can be reversed like the ones we no longer store.
+_PASSWORD_HASH_KEYS = {"password_sha256", "password_hash", "hashed_password", "password_md5", "password_sha1",
+                       "password_ntlm", "password_ref"}
 
 
 def classify(field: str) -> str:
@@ -106,29 +116,48 @@ def mask_secret(value) -> str:
     return f"{v[:2]}****{v[-1]}"
 
 
-def redact_detail(detail: dict) -> dict:
-    """Remove qualquer segredo em claro, substituindo por hash + máscara.
+def _key(name) -> str:
+    return re.sub(r"[\s-]+", "_", str(name).strip().lower())
 
-    Ex.: {'password': 'S3nha!x'} -> {'password_sha256': '...', 'password_masked': 'S3****x'}.
-    Chaves de segredo cruas são SEMPRE removidas.
+
+def plain_password(detail: dict) -> str:
+    """The password of a record that was not redacted yet, exactly as it leaked."""
+    return next((v for k, v in (detail or {}).items() if _key(k) in _PASSWORD_KEYS and isinstance(v, str)), "")
+
+
+def redact_detail(detail: dict, ref) -> dict:
+    """Replace every secret by a reference and a mask, at any depth.
+
+    ``ref`` turns a digest into a reference (``password_ref.maker``). For example
+    ``{'password': 'S3nha!x'}`` gives ``{'password_ref': '...', 'password_masked': 'S3****x'}``.
     """
     if not isinstance(detail, dict):
         return {}
-    out = {}
+
+    def nested(value):
+        if isinstance(value, dict):
+            return redact_detail(value, ref)
+        return [nested(v) for v in value] if isinstance(value, list) else value
+
+    out, leaked_hash = {}, None
     for k, v in detail.items():
-        kl = k.lower()
+        kl = _key(k)
         if kl in _DROP_KEYS:
-            continue  # nunca retido (nem hash)
-        if kl in ("password", "passwd", "pwd"):
+            continue  # never retained, not even as a reference
+        if kl in _PASSWORD_KEYS:
             if v:
-                out["password_sha256"] = sha256_norm(v)
+                out["password_ref"] = ref(sha256_norm(v))
                 out["password_masked"] = mask_secret(v)
-        elif kl in ("token", "api_key", "secret", "private_key", "auth_key", "client_secret"):
+        elif kl in _PASSWORD_HASH_KEYS:
+            leaked_hash = norm(v) or leaked_hash
+        elif kl in _TOKEN_KEYS:
             if v:
-                out["fingerprint"] = hashlib.sha256(str(v).encode("utf-8")).hexdigest()
+                out["fingerprint"] = ref(hashlib.sha256(str(v).encode("utf-8")).hexdigest())
                 out["secret_masked"] = mask_secret(v)
         else:
-            out[k] = v
+            out[k] = nested(v)
+    if leaked_hash and "password_ref" not in out:
+        out["password_ref"] = ref(leaked_hash)
     return out
 
 
@@ -139,17 +168,22 @@ def has_plaintext_secret(detail: dict) -> bool:
 # ---------------------------------------------------------------------------
 # Fingerprint / dedup
 # ---------------------------------------------------------------------------
-def dedup_key(tenant_id: int, exposure_type: str, detail: dict) -> str:
+def dedup_key(tenant_id: int, exposure_type: str, detail: dict, *, password: str = "password_ref") -> str:
     d = detail or {}
     if exposure_type == "credential_exposure":
         parts = [str(tenant_id), exposure_type, norm(d.get("email")),
-                 str(d.get("password_sha256") or "")]
+                 str(d.get(password) or "")]
     elif exposure_type == "identity_exposure":
         parts = [str(tenant_id), exposure_type, norm(d.get("email") or d.get("person_label")),
                  norm(d.get("exposure_kind")), norm(d.get("url") or d.get("url_defanged"))]
     else:
         parts = [str(tenant_id), exposure_type, json.dumps(d, sort_keys=True)]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def legacy_dedup_key(tenant_id: int, exposure_type: str, detail: dict) -> str:
+    """The key that versions before 0.17.0 gave to a stored record."""
+    return dedup_key(tenant_id, exposure_type, detail, password="password_sha256")
 
 
 # ---------------------------------------------------------------------------

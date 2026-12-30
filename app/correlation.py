@@ -49,8 +49,8 @@ def _ids_from_exposure(f) -> dict:
             ids["domains"].add(dom)
     if d.get("domain"):
         ids["domains"].add(_norm(d["domain"]))
-    if d.get("password_sha256"):
-        ids["hashes"].add(_norm(d["password_sha256"]))
+    if d.get("password_ref"):
+        ids["hashes"].add(_norm(d["password_ref"]))
     if d.get("fingerprint"):
         ids["hashes"].add(_norm(d["fingerprint"]))
     if d.get("ip"):

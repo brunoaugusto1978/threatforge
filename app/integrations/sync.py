@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app import audit, features, integrations, vault
 from app.alerting.sender import SendError
-from app.integrations import push, transport
+from app.integrations import passwords, push, transport
 from app.integrations.schemas import address_field
 from app.models import (IntegrationConnection, IntegrationSync, Observable, ObservableSource,
                         Tenant, utcnow)
@@ -221,9 +221,12 @@ def run(session_factory, connection_id: int, *, beat=lambda: None) -> str:
     try:
         with session_factory() as db:
             row = db.get(IntegrationConnection, connection_id)
-            sends = row is not None and hasattr(integrations.get_connector(row.name), "push")
+            connector = integrations.get_connector(row.name) if row is not None else None
+            sends, checks = hasattr(connector, "push"), hasattr(connector, "seen")
         if sends:
             return push.run(session_factory, connection_id, _locked, load_secrets, beat=beat)
+        if checks:
+            return passwords.run(session_factory, connection_id, _locked, beat=beat)
         for turn in range(PAGES_PER_TURN):
             beat()
             with session_factory() as db:

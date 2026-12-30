@@ -52,7 +52,7 @@ from app import audit, config, features, integrations, vault
 from app.auth import Principal, current_tenant_id, require_admin, require_viewer
 from app.database import get_db
 from app.alerting.sender import SendError
-from app.integrations import sync, transport
+from app.integrations import passwords, sync, transport
 from app.integrations.schemas import SecretSpec, address_field, secrets_spec_for
 from app.models import IntegrationConnection, utcnow
 
@@ -343,6 +343,8 @@ def _view(db: Session, row: IntegrationConnection, d) -> dict:
         "running": bool(state.progress), "read": ((state.progress or {}).get("counts") or {}).get("read", 0),
         "last_success_at": _iso(state.last_success_at), "next_run_at": _iso(state.next_run_at),
         "error_code": state.error_code, "result": state.result or None}
+    if state is not None and d.name == passwords.NAME:
+        out["sync"]["waiting"] = passwords.waiting(db, row.id)
     return out
 
 
@@ -543,8 +545,10 @@ def test_integration(name: str, request: Request, payload: dict = Body(default={
         return {"name": name, "configured": True, "status": "not_available",
                 "message": "This integration is not available in this version. No data is exchanged."}
     try:
-        found = integrations.get_connector(name).test(
-            transport.client(row.config_json[address_field(name)], timeout=20.0), dict(row.config_json),
+        connector = integrations.get_connector(name)
+        found = connector.test(
+            transport.client(row.config_json[address_field(name)], timeout=20.0, text=hasattr(connector, "seen")),
+            dict(row.config_json),
             sync.load_secrets(db, sync.state_of(db, row)))
     except Exception as exc:  # the answer carries a stable code, never the server's text
         code = sync.error_code(exc)

@@ -72,7 +72,8 @@ the Enterprise-only modules:
   connectors (Community ships descriptors/stubs + the 402 upgrade response).
 - `enrichment.premium` — premium enrichment.
 - Enterprise-only collection: automated feeds (stealer/breach/paste/dark-web),
-  continuous monitoring, real-time alerts, and k-anonymity breach enrichment.
+  continuous monitoring, real-time alerts.
+- `feeds.enrichment` — breach check of imported passwords.
 
 All of these flow through the same seam — `features.ensure_enabled(...)` and the
 pluggable registries (integrations, ingest parsers, timeline sources,

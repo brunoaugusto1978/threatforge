@@ -651,7 +651,7 @@ def run():
     assert r1.status_code == 201, r1.text
     d1 = r1.json()
     assert "password" not in d1["detail"], d1
-    assert d1["detail"].get("password_sha256") and d1["detail"].get("password_masked"), d1
+    assert d1["detail"].get("password_ref") and d1["detail"].get("password_masked"), d1
     assert "S3nha!Secreta" not in r1.text, "plaintext password leaked in response!"
     assert d1["redacted"] is True
     intake_id = d1["id"]
@@ -1029,7 +1029,7 @@ def run():
     assert d.get("source_kind") == "stealer" and d.get("stealer_family") == "redline", d
     assert d.get("machine_id_hash") and d["machine_id_hash"] != "DESKTOP-XYZ", d
     assert d.get("malware_date") == "2026-05-01" and d.get("captured_types") == ["passwords"], d
-    assert d.get("password_sha256") and "password" not in d, d
+    assert d.get("password_ref") and "password" not in d, d
     # sem plaintext / sem cookie em NENHUM lugar da resposta
     body = caa.get(f"/exposure/findings?ingest_id={bst['id']}").text
     assert "P@ss-Stealer1" not in body and "super-secret-cookie-value" not in body, "leak!"
