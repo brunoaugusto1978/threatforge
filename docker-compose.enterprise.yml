@@ -1,6 +1,6 @@
 services:
   api:
-    image: threatforge-enterprise-api:0.17.0-local
+    image: threatforge-enterprise-api:0.17.1-local
 
     build:
       context: .
@@ -25,7 +25,7 @@ services:
       - ${THREATFORGE_TELEGRAM_COLLECTION_BOT_TOKEN_HOST_FILE:-/dev/null}:/run/secrets/telegram-collection-bot-token:ro
 
   webhook-worker:
-    image: threatforge-enterprise-api:0.17.0-local
+    image: threatforge-enterprise-api:0.17.1-local
     build:
       context: .
       dockerfile: Dockerfile.enterprise
@@ -34,7 +34,7 @@ services:
 
   collector:
     profiles: ["telegram-collector"]
-    image: threatforge-enterprise-api:0.17.0-local
+    image: threatforge-enterprise-api:0.17.1-local
     command: ["python", "-m", "app.collection.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -73,7 +73,7 @@ services:
 
   takedown-worker:
     profiles: ["takedown"]
-    image: threatforge-enterprise-api:0.17.0-local
+    image: threatforge-enterprise-api:0.17.1-local
     command: ["python", "-m", "app.phishing.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -104,7 +104,7 @@ services:
   # Imports indicators from the integrations configured on the Integrations screen.
   integration-worker:
     profiles: ["integrations"]
-    image: threatforge-enterprise-api:0.17.0-local
+    image: threatforge-enterprise-api:0.17.1-local
     command: ["python", "-m", "app.integrations.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -137,7 +137,7 @@ services:
   # Scans the brands with continuous monitoring turned on in the Brands screen.
   brand-worker:
     profiles: ["brands"]
-    image: threatforge-enterprise-api:0.17.0-local
+    image: threatforge-enterprise-api:0.17.1-local
     command: ["python", "-m", "app.brand.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge

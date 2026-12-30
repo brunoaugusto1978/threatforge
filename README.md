@@ -6,13 +6,18 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.17.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.17.1 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.17.0.md`](docs/RELEASE_NOTES_v0.17.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.17.1.md`](docs/RELEASE_NOTES_v0.17.1.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.17.1 — Complete Import Undo
+
+Undoing an import also corrects the people shown in Credentials, and findings opened from
+Telegram messages are easier to read.
 
 ### v0.17.0 — Leaked Password Protection
 
@@ -249,10 +254,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.17.0`):
+Expected response (version tracks the current release, e.g. `0.17.1`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.17.0"}
+{"status":"ok","service":"threatforge","version":"0.17.1"}
 ```
 
 The API and UI will be available at:
@@ -748,7 +753,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.17.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.17.1 Community Preview**.
+ThreatForge v0.17.1 completes the undo of imports and makes Telegram findings readable.
 ThreatForge v0.17.0 protects stored leaked passwords and checks them against public breaches.
 ThreatForge v0.16.0 adds the OpenCTI import and the delivery of indicators in STIX, TAXII and CSV.
 ThreatForge v0.15.0 checks the page of look-alike domains for phishing.

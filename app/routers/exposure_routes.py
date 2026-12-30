@@ -367,13 +367,15 @@ def rollback_ingest(ingest_id: int, request: Request, db: Session = Depends(get_
     victims = list(db.scalars(select(ExposureFinding).where(
         ExposureFinding.tenant_id == tid, ExposureFinding.ingest_id == ingest_id)))
     removed = len(victims)
+    emails = {(f.detail or {}).get("email") for f in victims if f.exposure_type == "credential_exposure"}
     for f in victims:
         db.delete(f)  # hard delete do import errado
+    identities = credential_intel.rebuild_after_removal(db, tid, emails)
     batch.status = "rolled_back"
     db.commit()
     _audit(db, principal, tid, request, "exposure.import_rollback", ingest_id,
-           {"removed": removed})
-    return {"ingest_id": ingest_id, "removed": removed, "status": "rolled_back"}
+           {"removed": removed, **identities})
+    return {"ingest_id": ingest_id, "removed": removed, "status": "rolled_back", **identities}
 
 
 # ==================== triagem / abrir case ====================
