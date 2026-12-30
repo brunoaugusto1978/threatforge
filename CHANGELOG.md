@@ -18,6 +18,22 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.17.1] — 2026-12-30 — Complete Import Undo
+
+### Fixed
+
+- Undoing an import left the person in Credentials, with the leaks, passwords, sources and
+  risk of the removed findings. They are now counted again from the findings that remain,
+  and a person without any finding is removed. The next undo in a tenant also removes those
+  left by earlier versions.
+
+### Changed
+
+- Findings opened from collected messages show the target, the assessment and the reasons
+  instead of internal fields. Technical data stays available in a closed section.
+- The answer of `DELETE /exposure/ingests/{id}` also has `identities_removed` and
+  `identities_updated`.
+
 ## [0.17.0] — 2026-12-30 — Leaked Password Protection
 
 ### Security

@@ -1053,20 +1053,54 @@ function _intelDecisionBadge(analysis) {
   return _pill(`${String(analysis.decision).replaceAll("_", " ")} · ${score}`, color, "#fff", "Explainable analysis decision and confidence score");
 }
 
+function _intelFactors(analysis) {
+  return (analysis.factors || []).filter(item => item && item.matched).map(item => {
+    const sign = Number(item.weight || 0) >= 0 ? "+" : "";
+    return `<li><b>${esc(_words(item.code))}</b> <span class="muted">(${sign}${esc(item.weight)})</span>${item.detail ? ` — ${esc(item.detail)}` : ""}</li>`;
+  }).join("");
+}
+
+function _intelSignals(analysis) {
+  return [["target", "matched_target_terms"], ["threat", "matched_threat_terms"],
+    ["intent", "matched_intent_terms"], ["email domain", "matched_email_domains"]]
+    .filter(([, key]) => (analysis[key] || []).length)
+    .map(([label, key]) => `${label}: ${analysis[key].join(", ")}`).join(" · ");
+}
+
+function _words(value) { return String(value || "").replaceAll("_", " "); }
+
+// Exposure finding opened by the automated analysis of a collected message.
+function intelFindingDetail(d) {
+  const cell = (label, value) => value ? `<div style="min-width:150px">
+      <div class="muted" style="font-size:11px">${esc(label)}</div><div>${esc(value)}</div></div>` : "";
+  const provider = _words(d.provider);
+  const factors = _intelFactors(d), signals = _intelSignals(d);
+  const events = (d.event_ids || []).map(id => `#${id}`).join(", ");
+  const technical = [["analysis version", d.analysis_version], ["target reference", d.target_ref],
+    ["correlation", _words(d.correlation_family)], ["earlier decisions", (d.decisions || []).map(_words).join(", ")],
+    ["events", events], ["context events", d.context_event_count]]
+    .filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join(" · ");
+  return `<div style="display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:4px">
+      ${cell("Monitored target", d.target_label)}
+      ${cell("Assessment", _words(d.decision))}
+      ${cell("Analysis confidence", d.confidence_score == null ? _words(d.confidence) : `${_words(d.confidence)} · ${d.confidence_score}/100`)}
+      ${cell("Category", _words(d.threat_category))}
+      ${cell("Collected from", provider.charAt(0).toUpperCase() + provider.slice(1))}
+      ${cell("Messages", d.event_count)}
+      ${cell("Case", d.case_id ? `#${d.case_id}` : "")}
+    </div>
+    ${signals ? `<div style="margin-top:8px"><span class="muted" style="font-size:11px">Words found</span><div>${esc(signals)}</div></div>` : ""}
+    ${d.human_review_required ? '<div class="muted" style="font-size:12px;margin-top:8px">Automated result. Review the messages in the Intelligence Workspace before acting.</div>' : ""}
+    ${factors ? `<details style="margin-top:8px"><summary style="cursor:pointer">Why this was detected</summary><ul style="margin:4px 0 0;padding-left:20px">${factors}</ul></details>` : ""}
+    ${technical ? `<details style="margin-top:6px"><summary class="muted" style="cursor:pointer;font-size:12px">Technical details</summary><div class="muted" style="font-size:12px;margin-top:4px;overflow-wrap:anywhere">${esc(technical)}</div></details>` : ""}`;
+}
+
 function _intelAnalysisPanel(analysis) {
   analysis = analysis || {};
   if (!analysis.decision) return '<p class="muted">This event has not been analyzed yet.</p>';
   const target = analysis.matched_target || {};
-  const factors = (analysis.factors || []).filter(item => item && item.matched).map(item => {
-    const sign = Number(item.weight || 0) >= 0 ? "+" : "";
-    return `<li><b>${esc(item.code.replaceAll("_", " "))}</b> <span class="muted">(${sign}${esc(item.weight)})</span>${item.detail ? ` — ${esc(item.detail)}` : ""}</li>`;
-  }).join("");
-  const signals = [
-    (analysis.matched_target_terms || []).length ? `target: ${(analysis.matched_target_terms || []).join(", ")}` : "",
-    (analysis.matched_threat_terms || []).length ? `threat: ${(analysis.matched_threat_terms || []).join(", ")}` : "",
-    (analysis.matched_intent_terms || []).length ? `intent: ${(analysis.matched_intent_terms || []).join(", ")}` : "",
-    (analysis.matched_email_domains || []).length ? `email domain: ${(analysis.matched_email_domains || []).join(", ")}` : "",
-  ].filter(Boolean).join(" · ");
+  const factors = _intelFactors(analysis);
+  const signals = _intelSignals(analysis);
   return `<div class="panel" style="margin-top:10px">
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap">
       <div><span class="muted" style="font-size:11px;text-transform:uppercase">Automated analysis</span><h4 style="margin:3px 0 0">${esc(String(analysis.decision).replaceAll("_", " "))}</h4></div>
@@ -3862,12 +3896,13 @@ function formatDetailValue(value) {
 
 function prettyDetail(detail) {
   const d = detail || {};
+  if (d.origin === "intelligence_analysis") return intelFindingDetail(d);
   const keys = Object.keys(d).filter(k => !_DETAIL_HIDDEN_FIELDS.has(k));
   const ordered = _FIELD_ORDER.filter(k => k in d && keys.includes(k))
     .concat(keys.filter(k => !_FIELD_ORDER.includes(k)));
   if (!ordered.length) return '<span class="muted">no detail</span>';
   const items = ordered.map(k => {
-    const meta = _FIELD_META[k] || ["\u2022", k];
+    const meta = _FIELD_META[k] || ["\u2022", _words(k)];
     const mono = (k.includes("hash") || k.includes("sha") || k === "fingerprint" || k === "password_ref")
       ? "font-family:monospace;font-size:11px" : "";
     return `<div style="display:flex;gap:6px;align-items:baseline;min-width:210px">
@@ -4075,10 +4110,10 @@ async function importExposure() {
 }
 
 async function rollbackIngest(id) {
-  if (!window.confirm(`Rollback import #${id}? This permanently deletes its findings.`)) return;
+  if (!window.confirm(`Rollback import #${id}? This permanently deletes its findings and updates Credentials.`)) return;
   try {
     const r = await api("DELETE", `/exposure/ingests/${id}`);
-    toast(`Rolled back: ${r.removed} findings removed`);
+    toast(`Rolled back: ${r.removed} findings removed · Credentials: ${r.identities_removed} removed, ${r.identities_updated} updated`);
     loadExposureImports();
   } catch (e) { toast(e.message, true); }
 }

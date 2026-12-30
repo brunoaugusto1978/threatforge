@@ -10,7 +10,7 @@ import hashlib
 
 from sqlalchemy import select
 
-from app.models import CredentialIdentity, MonitoredAsset, utcnow
+from app.models import CredentialIdentity, ExposureFinding, MonitoredAsset, utcnow
 
 
 def _norm(v) -> str:
@@ -75,6 +75,51 @@ def update_identity(db, tid: int, finding, outcome: str, principal=None) -> bool
     if new_vip_hit:
         _fire_vip_alert(db, tid, ci, principal)
     return new_vip_hit
+
+
+def rebuild_after_removal(db, tid: int, emails) -> dict[str, int]:
+    """Bring the dossiers in line with the findings that remain. The caller commits.
+
+    ``emails`` are the addresses of the findings just removed: their dossiers are counted
+    again. A dossier left without any finding is deleted, including those that undoing an
+    import left behind before 0.17.1. Status and VIP link of the others are kept.
+    """
+    db.flush()
+    identities = list(db.scalars(
+        select(CredentialIdentity).where(CredentialIdentity.tenant_id == tid)
+        .order_by(CredentialIdentity.id).with_for_update().execution_options(populate_existing=True)))
+    affected, remaining = {_norm(e) for e in emails}, {}
+    for row in db.execute(select(
+            ExposureFinding.detail, ExposureFinding.source, ExposureFinding.risk_score,
+            ExposureFinding.first_seen, ExposureFinding.last_seen).where(
+            ExposureFinding.tenant_id == tid, ExposureFinding.exposure_type == "credential_exposure")
+            .order_by(ExposureFinding.id)):
+        email = _norm((row.detail or {}).get("email"))
+        rows = remaining.setdefault(email, [])
+        if email in affected:
+            rows.append(row)
+    result = {"identities_removed": 0, "identities_updated": 0}
+    for ci in identities:
+        if ci.email not in remaining:
+            db.delete(ci)
+            result["identities_removed"] += 1
+            continue
+        if ci.email not in affected:
+            continue
+        rows, passwords, sources, families = remaining[ci.email], [], [], []
+        for row in rows:
+            detail = row.detail or {}
+            passwords = _add(passwords, detail.get("password_ref"))
+            sources = _add(sources, detail.get("source_kind") or row.source)
+            families = _add(families, detail.get("stealer_family"))
+        ci.leak_count = len(rows)
+        ci.password_hashes, ci.sources, ci.stealer_families = passwords, sources, families
+        ci.max_risk = max(int(row.risk_score or 0) for row in rows)
+        ci.first_seen = min(row.first_seen for row in rows)
+        ci.last_seen = max(row.last_seen for row in rows)
+        result["identities_updated"] += 1
+    db.flush()
+    return result
 
 
 def _fire_vip_alert(db, tid, ci, principal) -> None:
