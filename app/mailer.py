@@ -53,10 +53,22 @@ def send_email(to: str, subject: str, body: str) -> bool:
 def send_invite(to: str, tenant_name: str, accept_url: str) -> bool:
     subject = f"[ThreatForge] Access invitation — {tenant_name}"
     body = (
-        f"You have been invited to access ThreatForge as administrator of tenant "
-        f"'{tenant_name}'.\n\n"
+        f"You have been invited to access ThreatForge for '{tenant_name}'.\n\n"
         f"To set your password and activate access, open the link below "
         f"(single use, expires soon):\n\n{accept_url}\n\n"
         f"If you were not expecting this invitation, ignore this e-mail."
     )
     return send_email(to, subject, body)
+
+
+def send_password_reset(to: str, url: str, minutes: int) -> bool:
+    return send_email(to, "[ThreatForge] Set a new password", (
+        "Someone asked to set a new password for your ThreatForge account.\n\n"
+        f"Open the link below to choose it. It works once, for {minutes} minutes:\n\n{url}\n\n"
+        "If it was not you, ignore this e-mail. Your password stays the same."))
+
+
+def send_password_changed(to: str) -> bool:
+    return send_email(to, "[ThreatForge] Your password was changed", (
+        "The password of your ThreatForge account was changed with a recovery link.\n\n"
+        "If it was not you, tell your administrator now."))

@@ -29,7 +29,10 @@ os.environ['EVIDENCE_STORAGE_BACKEND'] = 'local'
 os.environ['EVIDENCE_STORAGE_DIR'] = os.path.join(tempfile.gettempdir(), 'tf_evidence_test')
 os.environ['EVIDENCE_MAX_BYTES'] = '2048'
 from fastapi.testclient import TestClient
+from app import license_limits
 from app.main import app
+
+license_limits.COMMUNITY_TENANTS = 100  # this test needs several organizations
 
 def _ok(msg):
     print(f'  ✓ {msg}')

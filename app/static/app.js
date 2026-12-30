@@ -107,11 +107,75 @@ function actBtn(action, id, label, cls = "ghost") {
 async function doLogin(e) {
   e.preventDefault();
   $("#loginErr").textContent = "";
+  const body = { email: $("#email").value, password: $("#password").value };
+  if ($("#code").value.trim()) body.code = $("#code").value.trim();
   try {
-    await api("POST", "/auth/login", { email: $("#email").value, password: $("#password").value });
+    const r = await api("POST", "/auth/login", body);
+    if (r.mfa_required) { $("#loginCode").classList.remove("hidden"); $("#code").focus(); return; }
+    clearLogin();
     await boot();
   } catch (err) {
     $("#loginErr").textContent = err.message;
+    if (body.code) { $("#code").value = ""; $("#code").focus(); }
+  }
+}
+
+function clearLogin() {
+  $("#password").value = $("#code").value = "";
+  $("#loginCode").classList.add("hidden");
+}
+
+async function showLogin() {
+  clearLogin();
+  showOnly("login");
+  let o = {};
+  try { o = await api("GET", "/auth/options"); } catch (_) { /* the link stays hidden */ }
+  $("#forgot").classList.toggle("hidden", !o.password_recovery);
+}
+
+// ---------- password recovery ----------
+let RESET_TOKEN = null;
+
+// The token comes after "#", so it never reaches a server log. It leaves the address bar at once.
+function resetTokenFromUrl() {
+  if (window.location.pathname !== "/reset") return null;
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+  window.history.replaceState({}, "", "/");
+  return token;
+}
+
+function showRecover(token) {
+  RESET_TOKEN = token || null;
+  showOnly("recover");
+  $("#recoverErr").textContent = "";
+  $("#recoverSub").textContent = token ? "Choose a new password" : "We send a link to your e-mail";
+  $("#forgotForm").classList.toggle("hidden", !!token);
+  $("#resetForm").classList.toggle("hidden", !token);
+  $(token ? "#rsPass" : "#fgEmail").focus();
+}
+
+async function doForgot(e) {
+  e.preventDefault();
+  $("#recoverErr").textContent = "";
+  try {
+    const r = await api("POST", "/auth/forgot", { email: $("#fgEmail").value });
+    $("#forgotForm").classList.add("hidden");
+    $("#recoverSub").textContent = `${r.message} It works for 30 minutes.`;
+  } catch (err) { $("#recoverErr").textContent = err.message; }
+}
+
+async function doReset(e) {
+  e.preventDefault();
+  $("#recoverErr").textContent = "";
+  if ($("#rsPass").value !== $("#rsPass2").value) { $("#recoverErr").textContent = "Passwords do not match."; return; }
+  try {
+    await api("POST", "/auth/reset", { token: RESET_TOKEN, password: $("#rsPass").value });
+    $("#resetForm").reset();
+    RESET_TOKEN = null;
+    toast("Password changed. Sign in with the new one.");
+    await showLogin();
+  } catch (err) {
+    $("#recoverErr").textContent = err.status === 422 ? "Use at least 10 characters, with one letter and one number." : err.message;
   }
 }
 
@@ -121,12 +185,11 @@ async function logout() {
   SUPPORT_TENANT = null;
   LICENSE_CAPABILITIES = null;
   $("#supportBanner").classList.add("hidden");
-  showOnly("login");
-  $("#password").value = "";
+  await showLogin();
 }
 
 function showOnly(id) {
-  ["login", "createAdmin", "invite", "wizard", "operator", "app"].forEach(s =>
+  ["login", "recover", "secondFactor", "createAdmin", "invite", "wizard", "operator", "app"].forEach(s =>
     $("#" + s).classList.toggle("hidden", s !== id));
   loadVersion(id === "app" || id === "operator");
   if (id === "app" || id === "operator") loadLicenseNotice();
@@ -206,7 +269,7 @@ async function doInviteAccept(e) {
   }
   try {
     await api("POST", "/invites/accept", { token: INVITE_TOKEN, password: $("#invPass").value });
-    toast("Access activated");
+    toast("Password saved");
     // remove the token from the URL and continue normally
     window.history.replaceState({}, "", "/");
     INVITE_TOKEN = null;
@@ -215,6 +278,8 @@ async function doInviteAccept(e) {
 }
 
 async function boot() {
+  const resetToken = resetTokenFromUrl();
+  if (resetToken) { showRecover(resetToken); return; }
   // 0) invitation acceptance flow from e-mail link
   const inviteToken = inviteTokenFromUrl();
   if (inviteToken && !ME) { await showInviteAccept(inviteToken); return; }
@@ -227,7 +292,8 @@ async function boot() {
 
   // 2) session
   try { ME = await api("GET", "/auth/me"); }
-  catch { showOnly("login"); return; }
+  catch { await showLogin(); return; }
+  if (ME.mfa_setup_required) { showOnly("secondFactor"); mfaPanel($("#secondFactorBox"), boot); return; }
 
   // 3) operator -> operations console
   if (ME.is_operator) { showOnly("operator"); renderOperator(); return; }
@@ -394,12 +460,14 @@ async function viewOpOperators(box) {
         <td>${esc(o.email)}</td>
         <td><span class="badge role-${o.operator_role === "platform_admin" ? "admin" : "analyst"}">${esc(o.operator_role || "")}</span></td>
         <td>${o.is_active ? '<span style="color:var(--green)">active</span>' : '<span class="muted">inactive</span>'}</td>
+        <td>${o.mfa_enabled ? "On" : '<span class="muted">Off</span>'}</td>
         <td>
           ${o.operator_role !== "platform_admin" ? actBtn("opAccess", o.id, "Allowed tenants") : '<span class="muted">full access</span>'}
           ${actBtn(o.is_active ? "opOff" : "opOn", o.id, o.is_active ? "Deactivate" : "Activate")}
+          ${o.mfa_enabled && o.email !== ME.subject ? actBtn("opMfaOff", o.id, "Turn off two-factor") : ""}
         </td>
       </tr>`).join("");
-    list.innerHTML = `<table><thead><tr><th>E-mail</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="opAccessBox"></div>`;
+    list.innerHTML = `<table><thead><tr><th>E-mail</th><th>Role</th><th>Status</th><th>Two-factor</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="opAccessBox"></div>`;
   } catch (e) { list.textContent = e.message; }
 }
 async function createOperator() {
@@ -2502,14 +2570,16 @@ async function loadUsers() {
         <td>${esc(u.email)}</td>
         <td><span class="badge role-${esc(u.role)}">${esc(u.role)}</span></td>
         <td>${u.is_active ? '<span style="color:var(--green)">active</span>' : '<span class="muted">inactive</span>'}</td>
+        <td>${u.mfa_enabled ? "On" : '<span class="muted">Off</span>'}</td>
         <td class="muted">${u.last_login_at ? esc(u.last_login_at.slice(0, 16).replace("T", " ")) : "—"}</td>
         <td>
           ${actBtn(u.is_active ? "userOff" : "userOn", u.id, u.is_active ? "Deactivate" : "Activate")}
           ${actBtn("userReset", u.id, "Reset password")}
+          ${u.mfa_enabled && u.email !== ME.subject ? actBtn("userMfaOff", u.id, "Turn off two-factor") : ""}
           ${actBtn("userDel", u.id, "Delete", "danger")}
         </td>
       </tr>`).join("");
-    $("#uList").innerHTML = `<table><thead><tr><th>E-mail</th><th>Role</th><th>Status</th><th>Last login</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    $("#uList").innerHTML = `<table><thead><tr><th>E-mail</th><th>Role</th><th>Status</th><th>Two-factor</th><th>Last login</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   } catch (e) { $("#uList").textContent = e.message; }
 }
 async function addUser() {
@@ -2535,6 +2605,12 @@ async function resetUser(id) {
     alert(`Temporary password for ${r.email}:\n\n${r.temporary_password}\n\nShare it through a secure channel. It will not be displayed again.`);
     await loadUsers();
   } catch (e) { toast(e.message, true); }
+}
+
+async function turnOffMfa(path, reload) {
+  if (!confirm("Turn off the two-factor sign-in of this person? Do it only after confirming who is asking. Their sessions will end.")) return;
+  try { const r = await api("POST", path); toast(`Two-factor turned off for ${r.email}`); await reload(); }
+  catch (e) { toast(e.message, true); }
 }
 
 // ---- Watchlist (seeds por escopo) ----
@@ -2681,16 +2757,72 @@ async function viewAudit() {
   } catch (e) { $("#auditList").textContent = e.message; }
 }
 
-// ---- Account (change own password) ----
+// ---- Account (password and two-factor sign-in) ----
+let MFA_DONE = null, MFA_BOX = null;   // what to do after the setup, and where it is drawn
+
+async function mfaPanel(box, done = null) {
+  MFA_DONE = done;
+  MFA_BOX = box;
+  let s;
+  try { s = await api("GET", "/auth/mfa"); } catch (e) { box.textContent = e.message; return; }
+  const code = '<label for="mfaCode">Code of the app, or a recovery code</label><input id="mfaCode" autocomplete="one-time-code" spellcheck="false" maxlength="40">';
+  box.innerHTML = `<div class="panel" style="max-width:520px"><b>Two-factor sign-in: ${s.enabled ? "on" : "off"}</b>
+    <p class="muted" style="margin:6px 0 10px">${s.enabled ? `Recovery codes left: ${esc(s.recovery_codes_left)}.`
+      : "Besides the password, you enter a code from an app such as Google Authenticator, Microsoft Authenticator or Aegis."}</p>
+    <label for="mfaPass">Current password</label><input id="mfaPass" type="password" autocomplete="current-password">
+    ${s.enabled ? code : ""}
+    <div class="row" style="margin-top:12px">${s.enabled
+      ? `<button class="sm" data-action="mfaCodes">New recovery codes</button>${s.required ? "" : '<button class="sm ghost" data-action="mfaOff">Turn off</button>'}`
+      : '<button class="sm" data-action="mfaStart">Set up</button>'}</div></div>`;
+}
+
+async function mfaStart() {
+  try {
+    const r = await api("POST", "/auth/mfa/setup", { password: $("#mfaPass").value });
+    MFA_BOX.innerHTML = `<div class="panel" style="max-width:520px"><b>1. Read this code with the app</b>
+      <div style="background:#fff;width:200px;padding:4px;border-radius:8px;margin:10px 0"><svg role="img" aria-label="QR code of the two-factor setup" viewBox="0 0 ${Number(r.qr.size)} ${Number(r.qr.size)}" width="192" height="192" shape-rendering="crispEdges"><path fill="#000" d="${esc(r.qr.path)}"/></svg></div>
+      <div class="muted">No camera? Type this key in the app:</div><code style="word-break:break-all">${esc(r.secret.match(/.{1,4}/g).join(" "))}</code>
+      <div style="margin-top:14px"><b>2. Enter the code that the app shows</b></div>
+      <label for="mfaCode">Code</label><input id="mfaCode" autocomplete="one-time-code" inputmode="numeric" maxlength="7">
+      <div class="row" style="margin-top:12px"><button class="sm" data-action="mfaEnable">Turn on</button></div></div>`;
+    $("#mfaCode").focus();
+  } catch (e) { toast(e.message, true); }
+}
+
+function mfaShowCodes(codes) {
+  MFA_BOX.innerHTML = `<div class="panel" style="max-width:520px"><b>Recovery codes</b>
+    <p class="muted" style="margin:6px 0 10px">Each one replaces the app once, if you lose the phone. Keep them in a safe place outside it. They will not be shown again.</p>
+    <pre id="mfaList" style="font-size:14px;line-height:1.7">${codes.map(esc).join("\n")}</pre>
+    <div class="row"><button class="sm ghost" data-action="mfaCopy">Copy</button><button class="sm" data-action="mfaDone">I saved them</button></div></div>`;
+}
+
+async function mfaAct(path, body, after) {
+  try { after(await api("POST", `/auth/mfa/${path}`, body)); }
+  catch (e) { toast(e.message, true); const c = $("#mfaCode"); if (c) { c.value = ""; c.focus(); } }
+}
+const _mfaConfirm = () => ({ password: $("#mfaPass").value, code: $("#mfaCode").value.trim() });
+
+async function mfaCopy() {
+  try { await navigator.clipboard.writeText($("#mfaList").textContent); toast("Copied"); }
+  catch (_) { toast("Select the codes and press Ctrl+C", true); }
+}
+
+function mfaDone() {
+  if (MFA_DONE) MFA_DONE(); else mfaPanel(MFA_BOX);
+}
+
 function viewAccount() {
   document.querySelectorAll("#nav button").forEach(b => b.classList.remove("active"));
-  const m = $("#main");
+  const m = $(ME.is_operator && !SUPPORT_TENANT ? "#opMain" : "#main");
   m.innerHTML = `<h2 class="title">My account</h2>`;
+  const second = el("div", {});
+  m.append(second);
+  mfaPanel(second);
   const p = el("div", { class: "panel" });
   p.style.maxWidth = "420px";
   p.append(
     field("Current password", inputEl("cpCurrent", "", "password")),
-    field("New password (min. 8)", inputEl("cpNew", "", "password")),
+    field("New password (min. 10)", inputEl("cpNew", "", "password")),
     field("Confirm new password", inputEl("cpConfirm", "", "password")),
     el("div", { style: "margin-top:14px" }, el("button", { onclick: doChangePassword }, "Change password"))
   );
@@ -2702,12 +2834,20 @@ async function doChangePassword() {
   try {
     await api("POST", "/auth/change-password", { current_password: cur, new_password: nw });
     toast("Password changed successfully");
-    navigate("dashboard");
+    if (ME.is_operator && !SUPPORT_TENANT) renderOperator(); else navigate("dashboard");
   } catch (e) { toast(e.message, true); }
 }
 
 // ---------- click delegation (CSP-compatible, no inline onclick) ----------
 const ACTIONS = {
+  mfaStart: () => mfaStart(),
+  mfaEnable: () => mfaAct("enable", { code: $("#mfaCode").value.trim() }, r => mfaShowCodes(r.recovery_codes)),
+  mfaCodes: () => mfaAct("recovery-codes", _mfaConfirm(), r => mfaShowCodes(r.recovery_codes)),
+  mfaOff: () => mfaAct("disable", _mfaConfirm(), () => { toast("Two-factor sign-in turned off"); mfaPanel(MFA_BOX); }),
+  mfaCopy: () => mfaCopy(),
+  mfaDone: () => mfaDone(),
+  userMfaOff: (id) => turnOffMfa(`/users/${id}/reset-mfa`, loadUsers),
+  opMfaOff: (id) => turnOffMfa(`/operators/${id}/reset-mfa`, renderOperator),
   enrich: (id) => enrich(id),
   iocDetail: (id) => iocDetail(id),
   iocPage: (offset) => loadIocs(offset),
@@ -4434,6 +4574,12 @@ $("#wizNext").addEventListener("click", wizNext);
 $("#wizBack").addEventListener("click", wizBack);
 $("#wizLogout").addEventListener("click", logout);
 $("#opLogout").addEventListener("click", logout);
+$("#opAccount").addEventListener("click", viewAccount);
+$("#secondFactorOut").addEventListener("click", logout);
+$("#forgot").addEventListener("click", () => { $("#fgEmail").value = $("#email").value; showRecover(null); });
+$("#recoverBack").addEventListener("click", showLogin);
+$("#forgotForm").addEventListener("submit", doForgot);
+$("#resetForm").addEventListener("submit", doReset);
 $("#exitTenant").addEventListener("click", exitTenant);
 $("#logout").addEventListener("click", logout);
 $("#changePw").addEventListener("click", viewAccount);

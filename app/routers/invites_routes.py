@@ -5,11 +5,10 @@ The client never chooses the tenant: the binding comes from the invitation.
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app import invites
+from app import invites, mfa
 from app.database import get_db
-from app.routers.auth_routes import _set_session_cookie
+from app.routers.auth_routes import start_session
 from app.schemas import InviteAccept, InviteValidateOut
-from app.security import create_token
 
 router = APIRouter(tags=["invites"])
 
@@ -29,7 +28,7 @@ def accept_invite(payload: InviteAccept, request: Request, response: Response,
         user = invites.accept(db, payload.token, payload.password, request=request)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    # already authenticates the newly activated user
-    token = create_token(sub=str(user.id), role=user.role, pwd_version=user.pwd_version)
-    _set_session_cookie(response, token)
+    # The invitation proves the e-mail, not the second factor: who has it signs in normally.
+    if not mfa.is_enabled(db, user.id):
+        start_session(response, user)
     return {"email": user.email, "role": user.role, "tenant_id": user.tenant_id}

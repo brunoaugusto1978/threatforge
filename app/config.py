@@ -15,6 +15,8 @@ APP_VERSION: str = "0.19.0"
 
 # One installation for several customers over the internet. See app/saas.py.
 SAAS_MODE: bool = os.environ.get("THREATFORGE_SAAS_MODE", "false").strip().lower() == "true"
+# Everyone who signs in with a password must also use an authenticator app.
+REQUIRE_MFA: bool = (os.environ.get("THREATFORGE_REQUIRE_MFA", "").strip().lower() or str(SAAS_MODE).lower()) == "true"
 
 # --- Auth / sessão ---
 # Segredo para assinar JWT. Se vazio, cai no API_KEY (defina um próprio em prod).

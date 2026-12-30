@@ -26,12 +26,14 @@
   label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
   .hidden { display: none !important; }
   /* Login / Create operator */
-  #login, #createAdmin, #invite { max-width: 380px; margin: 12vh auto; background: var(--panel);
+  #login, #createAdmin, #invite, #recover, #secondFactor { max-width: 380px; margin: 12vh auto; background: var(--panel);
     border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
-  #login h1, #createAdmin h1, #invite h1 { margin: 0 0 4px; font-size: 22px; }
-  #login p.sub, #createAdmin p.sub, #invite p.sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
-  #login button, #createAdmin button, #invite button { width: 100%; margin-top: 16px; }
-  #createAdmin input, #invite input { width: 100%; }
+  #login h1, #createAdmin h1, #invite h1, #recover h1, #secondFactor h1 { margin: 0 0 4px; font-size: 22px; }
+  #login p.sub, #createAdmin p.sub, #invite p.sub, #recover p.sub, #secondFactor p.sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+  #login button, #createAdmin button, #invite button, #recover button, #secondFactorOut { width: 100%; margin-top: 16px; }
+  #login input, #createAdmin input, #invite input, #recover input, #secondFactor input { width: 100%; }
+  #secondFactor { max-width: 520px; }
+  #secondFactor .panel { padding: 0; border: 0; background: none; }
   .srow { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .srow2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
   .srow2 input, .srow2 select { width: 100%; }
@@ -203,9 +205,42 @@
       <input id="email" type="email" autocomplete="username" required>
       <label for="password">Password</label>
       <input id="password" type="password" autocomplete="current-password" required>
+      <div id="loginCode" class="hidden">
+        <label for="code">Code of the authenticator app, or a recovery code</label>
+        <input id="code" autocomplete="one-time-code" spellcheck="false" maxlength="40">
+      </div>
       <button type="submit">Sign in</button>
-      <div class="err" id="loginErr"></div>
+      <div class="err" id="loginErr" role="alert"></div>
+      <button type="button" class="ghost hidden" id="forgot">Forgot your password?</button>
     </form>
+  </section>
+
+  <!-- PASSWORD RECOVERY -->
+  <section id="recover" class="hidden">
+    <h1>Threat<span style="color:var(--accent)">Forge</span></h1>
+    <p class="sub" id="recoverSub"></p>
+    <form id="forgotForm">
+      <label for="fgEmail">E-mail</label>
+      <input id="fgEmail" type="email" autocomplete="username" required>
+      <button type="submit">Send link</button>
+    </form>
+    <form id="resetForm">
+      <label for="rsPass">New password (min. 10 chars, with one letter and one number)</label>
+      <input id="rsPass" type="password" autocomplete="new-password" required>
+      <label for="rsPass2">Confirm password</label>
+      <input id="rsPass2" type="password" autocomplete="new-password" required>
+      <button type="submit">Save password</button>
+    </form>
+    <div class="err" id="recoverErr" role="alert"></div>
+    <button type="button" class="ghost" id="recoverBack">Back to sign in</button>
+  </section>
+
+  <!-- REQUIRED TWO-FACTOR SETUP -->
+  <section id="secondFactor" class="hidden">
+    <h1>Threat<span style="color:var(--accent)">Forge</span></h1>
+    <p class="sub">Protect your account to continue</p>
+    <div id="secondFactorBox"></div>
+    <button type="button" class="ghost" id="secondFactorOut">Sign out</button>
   </section>
 
   <!-- CREATE PLATFORM OPERATOR -->
@@ -244,6 +279,7 @@
       <div class="logo">Threat<span>Forge</span> <span class="muted" style="font-weight:400">· Operations</span></div>
       <div class="spacer"></div>
       <span class="who" id="opWho"></span>
+      <button class="ghost sm" id="opAccount">My account</button>
       <button class="ghost sm" id="opLogout">Sign out</button>
     </header>
     <main id="opMain"></main>
@@ -295,7 +331,7 @@
       </nav>
       <div class="spacer"></div>
       <span class="who" id="who"></span>
-      <button class="ghost sm" id="changePw">Change password</button>
+      <button class="ghost sm" id="changePw">My account</button>
       <button class="ghost sm" id="logout">Sign out</button>
     </header>
     <main id="main"></main>

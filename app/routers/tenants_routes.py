@@ -28,6 +28,7 @@ from app.models import (
     User,
     utcnow,
 )
+from app.routers.auth_routes import turn_off_mfa, with_mfa
 from app.schemas import (
     ApiKeyCreate,
     ApiKeyOut,
@@ -177,6 +178,11 @@ def create_or_resend_invite(tenant_id: int, payload: InviteCreate, request: Requ
     other = db.query(User).filter(User.email == payload.email).first()
     if other is not None and other.tenant_id not in (None, tenant_id):
         raise HTTPException(status_code=409, detail="E-mail já pertence a outro tenant.")
+    # Who has the link chooses the password, so it must not open an account that is not the invited one.
+    if other is not None and other.is_operator:
+        raise HTTPException(status_code=409, detail="This e-mail belongs to a platform operator.")
+    if other is not None and other.is_active and principal.operator_role != "platform_admin":
+        raise HTTPException(status_code=409, detail="This person already has access.")
     if other is None or not other.is_active:
         license_limits.ensure_user_seat(db)
     inv = invites.create_invite(db, tenant=tenant, email=payload.email, role=payload.role,
@@ -268,8 +274,17 @@ def create_operator(payload: OperatorCreate, request: Request, db: Session = Dep
 @router.get("/operators", response_model=list[OperatorOut],
             dependencies=[Depends(require_platform_admin)])
 def list_operators(db: Session = Depends(get_db)):
-    return list(db.scalars(select(User).where(User.is_operator == True)  # noqa: E712
-                           .order_by(User.id)))
+    return with_mfa(db, db.scalars(select(User).where(User.is_operator == True)  # noqa: E712
+                                   .order_by(User.id)))
+
+
+@router.post("/operators/{operator_id}/reset-mfa")
+def reset_operator_mfa(operator_id: int, request: Request, db: Session = Depends(get_db),
+                       principal: Principal = Depends(require_platform_admin)):
+    op = db.get(User, operator_id)
+    if op is None or not op.is_operator:
+        raise HTTPException(status_code=404, detail="Operator not found.")
+    return turn_off_mfa(db, op, principal, request)
 
 
 @router.patch("/operators/{operator_id}", response_model=OperatorOut)
