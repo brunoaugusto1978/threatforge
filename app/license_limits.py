@@ -28,6 +28,10 @@ def _licensed(*, expired: bool = False) -> dict | None:
     return status if status.get("valid") or (expired and status.get("reason") == "expired") else None
 
 
+def is_licensed() -> bool:
+    return _licensed() is not None
+
+
 def can_serve_several_organizations() -> bool:
     """For the SaaS mode. An expired license must not stop a service that is running."""
     return _licensed(expired=True) is not None

@@ -6,17 +6,23 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.19.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.20.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.19.0.md`](docs/RELEASE_NOTES_v0.19.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.20.0.md`](docs/RELEASE_NOTES_v0.20.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
 
+### v0.20.0 — Account Security
+
+Two-factor sign-in and password recovery by e-mail
+([`docs/ACCOUNT_SECURITY.md`](docs/ACCOUNT_SECURITY.md)). Alerts by e-mail for the team
+(Enterprise): [`docs/EMAIL_ALERTS.md`](docs/EMAIL_ALERTS.md). Community serves one organization.
+
 ### v0.19.0 — SaaS Foundation
 
-An optional mode for one installation that serves several customers over the internet, with
+An optional mode (Enterprise) for one installation that serves several customers over the internet, with
 the customers also separated by the database. See [`docs/SAAS.md`](docs/SAAS.md).
 
 ### v0.18.0 — Delivery to MISP
@@ -266,10 +272,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.19.0`):
+Expected response (version tracks the current release, e.g. `0.20.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.19.0"}
+{"status":"ok","service":"threatforge","version":"0.20.0"}
 ```
 
 The API and UI will be available at:
@@ -764,7 +770,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.19.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.20.0 Community Preview**.
+ThreatForge v0.20.0 adds the two-factor sign-in, password recovery and alerts by e-mail for the team.
 ThreatForge v0.19.0 adds the SaaS mode, with the customers separated by the database.
 ThreatForge v0.18.0 adds the delivery of indicators to MISP.
 ThreatForge v0.17.1 completes the undo of imports and makes Telegram findings readable.
@@ -783,7 +790,7 @@ Future work is tracked in the canonical roadmap:
 
 - [ROADMAP.md](ROADMAP.md) — Community × Enterprise roadmap
 - [CHANGELOG.md](CHANGELOG.md) — completed milestones
-- [docs/RELEASE_NOTES_v0.16.0.md](docs/RELEASE_NOTES_v0.16.0.md) — current public preview release notes
+- [docs/RELEASE_NOTES_v0.20.0.md](docs/RELEASE_NOTES_v0.20.0.md) — current public preview release notes
 
 ## License
 
@@ -813,7 +820,10 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | CTI core (IOCs, scoring, connectors: CISA KEV / URLhaus / MITRE ATT&CK / EPSS) | Yes | Yes |
 | Brand monitoring, typosquat, passive scanner (crt.sh / DNS / RDAP) | Yes | Yes |
 | Organizations per installation | One | According to the license |
-| SaaS mode | No | Yes |
+| SaaS mode, with the customers separated by the database | No | Yes |
+| Two-factor sign-in and password recovery | Yes | Yes |
+| Signed webhooks | Yes | Yes |
+| Alerts by e-mail for the team of each organization | No | Yes |
 | Tenant isolation, RBAC, audit log, SSO-ready auth | Yes | Yes |
 | Exposure Monitoring (DRP): assets, findings, manual/authorized intake, dedup, server-side redaction | Yes | Yes |
 | Phishing page analysis, evidence, takedown notice draft and manual re-check | Yes | Yes |

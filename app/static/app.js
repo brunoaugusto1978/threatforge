@@ -2865,6 +2865,9 @@ const ACTIONS = {
   brandMonitorOff: (id) => brandMonitorSave(id, false),
   tdDetail: (id) => takedownDetail(id),
   tdCopy: () => takedownCopy(),
+  emSave: () => emailSave(true),
+  emOff: () => emailSave(false),
+  emTest: () => emailTest(),
   whNew: () => webhookForm(),
   whEdit: (id) => webhookForm(id),
   whSave: (id) => webhookSave(id),
@@ -2982,9 +2985,11 @@ async function viewIntegrations() {
   const m = $("#main");
   m.innerHTML = `<h2 class="title">Integrations</h2>
     <p class="muted" style="margin-top:-6px">Connect ThreatForge to external intelligence platforms and authorized inbound collection. Telegram Intelligence is separate from outbound Telegram notifications.</p>
+    <div id="emailPanel" style="margin-bottom:18px"></div>
     <div id="webhookPanel" style="margin-bottom:18px"></div>
     <div id="intgList">loading…</div>
     <div id="telegramManager" style="margin-top:18px"></div>`;
+  emailLoad();
   webhookLoad();
   let integrations = [], collections = [];
   try {
@@ -3094,6 +3099,44 @@ async function integrationSync(name) {
 async function integrationRemove(name, title) {
   if (!confirm(`Disconnect ${title}? The API key and the origin records are deleted. The indicators stay, and what was already sent stays on the other side.`)) return;
   try { await api("DELETE", `/integrations/${name}/connections`); toast(`${title} disconnected`); viewIntegrations(); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ---------- alerts by e-mail ----------
+async function emailLoad() {
+  const box = $("#emailPanel");
+  if (!box || !can("admin")) return;
+  let a;
+  try { a = await api("GET", "/email-alerts"); }
+  catch (e) { box.innerHTML = `<div class="panel"><b>Alerts by e-mail</b><div class="muted">${esc(e.message)}</div></div>`; return; }
+  const check = (cls, value, label, on) => `<label style="display:flex;gap:8px;align-items:center;margin:6px 0">
+    <input type="checkbox" class="${cls}" style="width:auto" value="${esc(value)}" ${on ? "checked" : ""}> ${esc(label)}</label>`;
+  const blocked = !a.available ? "Available with ThreatForge Enterprise."
+    : !a.mail_ready ? "Not available yet: the server operator must configure the mail server (<code>SMTP_HOST</code> and <code>SMTP_FROM</code>)." : "";
+  const last = a.last_delivery;
+  box.innerHTML = `<div class="panel"><div class="row" style="justify-content:space-between;align-items:center">
+      <b>Alerts by e-mail</b><span class="muted">${a.enabled ? "On" : "Off"}</span></div>
+    <div class="muted" style="margin:6px 0 10px">Tells people of your team about new alerts. Alerts of the same moment go in one message, at most one every 10 minutes.</div>
+    ${blocked ? `<div class="muted">${blocked}</div>` : `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px">
+      <div><b>Who receives</b>${a.people.map(p => check("emPerson", p.id, p.email, p.selected)).join("")}</div>
+      <div><b>Events</b>${Object.entries(a.events).map(([k, label]) => check("emEvent", k, label, a.selected_events.includes(k))).join("")}</div></div>`}
+    <div class="row" style="margin-top:12px">${blocked ? "" : `<button class="sm" data-action="emSave">${a.enabled ? "Save" : "Turn on"}</button>`}
+      ${a.enabled && !blocked ? '<button class="sm ghost" data-action="emTest">Send test</button>' : ""}
+      ${a.enabled ? '<button class="sm ghost" data-action="emOff">Turn off</button>' : ""}
+      ${last ? `<span class="muted">Last message: ${_phWhen(last.created_at)}</span> ${_whStatus(last)}` : ""}</div></div>`;
+}
+
+async function emailSave(enabled) {
+  const picked = (cls) => [...document.querySelectorAll(`.${cls}:checked`)].map(x => x.value);
+  const body = { enabled, user_ids: picked("emPerson").map(Number), events: picked("emEvent") };
+  if (enabled && (!body.user_ids.length || !body.events.length)) { toast("Choose at least one person and one event", true); return; }
+  if (enabled && body.user_ids.length > 20) { toast("Choose up to 20 people", true); return; }
+  try { await api("PUT", "/email-alerts", body); toast(enabled ? "Alerts by e-mail saved" : "Alerts by e-mail turned off"); await emailLoad(); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function emailTest() {
+  try { await api("POST", "/email-alerts/test"); toast("Test on its way"); await emailLoad(); setTimeout(emailLoad, 9000); }
   catch (e) { toast(e.message, true); }
 }
 

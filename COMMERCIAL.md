@@ -38,8 +38,8 @@ A commercial license typically provides:
   generic threat-intel integration, and **premium enrichment** — plus the
   Enterprise-only collection modules (automated feeds, real-time monitoring,
   k-anonymity breach enrichment, dark/deep-web connectors).
-- **Several organizations** in one installation and the SaaS mode. Community serves one
-  organization.
+- **Several organizations** in one installation, the SaaS mode and the alerts by e-mail for
+  the team of each one. Community serves one organization.
 - Commercial support, SLAs, and indemnification (per agreement).
 
 ## 3. How the editions relate

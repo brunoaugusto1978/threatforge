@@ -11,7 +11,7 @@ and [`docs/LICENSE_FAQ.md`](docs/LICENSE_FAQ.md); for shipped history see
 
 ## Where we are
 
-**v0.19.0 — Community Preview.** Phishing analysis and takedown joined the platform
+**v0.20.0 — Community Preview.** Phishing analysis and takedown joined the platform
 in v0.12.0, after Telegram Intelligence in v0.11.0. Delivered since the first public release:
 multi-tenant/RBAC/audit, investigation cases/evidence/export, gated integrations
 catalog, Exposure Monitoring, Attack Surface Discovery, Correlation, Credential
@@ -27,7 +27,6 @@ Next steps:
 
 - **Release hardening** — dependency review, security headers/CORS review,
   reproducible Docker build, CI selftest coverage, first tagged public release.
-- **SaaS** — resources per customer, export and deletion of a customer ([`docs/SAAS.md`](docs/SAAS.md)).
 - **Screenshots & GIFs** — visual walkthroughs of the main modules for the README
   and the website.
 - **Onboarding** — smoother first-run: guided setup, sample data, a "getting
@@ -46,8 +45,9 @@ database and schema and unlocks capabilities through the feature gate
 (`app/features.py`) and the pluggable registries.
 
 Implemented: signed licensing, premium PDF, Telegram collection and analysis,
-scheduled takedown follow-up, MISP and OpenCTI import, delivery of indicators to MISP and in STIX, TAXII and CSV, and continuous brand monitoring with page analysis, and the breach check of imported passwords. Planned:
+scheduled takedown follow-up, MISP and OpenCTI import, delivery of indicators to MISP and in STIX, TAXII and CSV, and continuous brand monitoring with page analysis, the breach check of imported passwords, the SaaS mode and alerts by e-mail. Planned:
 
+- **SaaS** — plan and resources per customer, export and deletion of a customer ([`docs/SAAS.md`](docs/SAAS.md)).
 - **Dark/deep-web feeds** — automated collection connectors from lawful sources
   (behind the gate; connectors live outside this repository).
 - **Breach enrichment by domain** — which addresses of a customer appear in known leaks.
