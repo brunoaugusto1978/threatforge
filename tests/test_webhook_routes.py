@@ -230,7 +230,8 @@ def test_vault_binds_tenant_and_rotates(hooks):
         with pytest.raises(vault.VaultError, match="vault_key_missing"):
             vault.load(db, tenant_id=tid, ref=ref)
         hooks.keys.write_text(f"{hooks.keys.read_text()}\n{old}\n")
-        assert vault.rotate(db) == 2 and vault.rotate(db) == 0
+        # Two secrets of the webhook and the key of the password references.
+        assert vault.rotate(db) == 3 and vault.rotate(db) == 0
         hooks.keys.write_text(hooks.keys.read_text().splitlines()[0])
         assert vault.load(db, tenant_id=tid, ref=ref) == created["signing_secret"]
 

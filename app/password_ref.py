@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import logging
 import os
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -27,8 +28,10 @@ _AAD = b"tf-password-ref-v1"
 _APP = "app:"
 
 
+@lru_cache(maxsize=1)
 def _app_key() -> tuple[str, bytes]:
-    key = hashlib.sha256(b"threatforge-password-ref:" + config.JWT_SECRET.encode()).digest()
+    # Slow on purpose: the database must not help anyone to guess a weak JWT_SECRET.
+    key = hashlib.pbkdf2_hmac("sha256", config.JWT_SECRET.encode(), b"threatforge-password-ref", 600_000)
     return _APP + hashlib.sha256(b"id:" + key).hexdigest()[:12], key
 
 

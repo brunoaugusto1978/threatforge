@@ -10,6 +10,9 @@ from datetime import timedelta
 import pytest
 
 SECRET = "Verao2026!x"
+# As a leak and the breach service would show it.
+SECRET_MD5 = "2ce4c1c96a79e24e16ff1781f773a50f"
+SECRET_SHA1 = "D750FC0ECB14FB7AC6D34EE87873700639AD83DB"
 
 
 def _key_file(path, *old):
@@ -47,7 +50,7 @@ def _findings(admin):
 def test_no_secret_or_reversible_hash_is_stored_at_any_depth(admin):
     _import(admin, [{"exposure_type": "credential_exposure", "detail": {
         "email": "a@corp.example", "raw": {"Password": SECRET, "rows": [{"senha": SECRET}, {"API-Key": SECRET}]},
-        "pass": SECRET, "session": SECRET, "password_hash": hashlib.md5(SECRET.encode()).hexdigest()}}])
+        "pass": SECRET, "session": SECRET, "password_hash": SECRET_MD5}}])
     detail = _findings(admin)["a@corp.example"]
     assert detail["password_ref"] == detail["raw"]["password_ref"] and detail["password_masked"] == "Ve****x"
     everything = (_dump(admin) + admin.get("/exposure/findings").text).lower()
@@ -170,10 +173,6 @@ class Pwned:
         return {d: self.known.get(d, 0) for d in digests}
 
 
-def _sha1(text):
-    return hashlib.sha1(text.encode()).hexdigest().upper()
-
-
 @pytest.fixture()
 def pwned(admin, monkeypatch, tmp_path):
     from app import features, integrations
@@ -182,7 +181,7 @@ def pwned(admin, monkeypatch, tmp_path):
     monkeypatch.setenv("THREATFORGE_VAULT_KEY_FILE", str(_key_file(tmp_path / "vault.key")))
     monkeypatch.setattr(features, "entitlements", lambda: {features.Feature.FEEDS_ENRICHMENT})
     monkeypatch.setattr(sender, "resolve", lambda url, resolver=None, networks_env="": sender.parse(url))
-    service = Pwned({_sha1(SECRET): 1234})
+    service = Pwned({SECRET_SHA1: 1234})
     integrations.register_connector("pwned", service)
     service.run = lambda: list(worker.run_once(admin.db).values())
     service.on = lambda: admin.post("/integrations/pwned/connections", json={})
@@ -210,7 +209,7 @@ def test_counts_reach_the_finding_and_the_digest_is_deleted(admin, pwned):
     _import(admin, f"a@corp.example:{SECRET}\nb@corp.example:{SECRET}\nc@corp.example:{SECRET.lower()}\n"
                    f"a@corp.example:{SECRET}\n", "combolist")
     assert _waiting(admin) == 3 == pwned.status()["sync"]["waiting"]
-    assert _sha1(SECRET) not in _dump(admin)
+    assert SECRET_SHA1 not in _dump(admin)
     assert pwned.run() == ["done"]
     found = _findings(admin)
     # The service distinguishes upper and lower case, so the check uses the password as it leaked.
