@@ -2898,24 +2898,24 @@ async function viewIntegrations() {
 
 const _INTG_ERRORS = { access_denied: "The server refused the key, or its user has no permission.",
   not_an_opencti_server: "The address did not answer as an OpenCTI server.", endpoint_not_found: "The address does not exist on the server.",
-  delivery_refused: "The server refused the content.", not_a_misp_server: "The address did not answer as a MISP server.",
+  delivery_refused: "The server refused the content.", event_blocked: "The ThreatForge event was deleted in MISP, and MISP blocks its return. Remove it from the event blocklist in MISP to send again.", not_a_misp_server: "The address did not answer as a MISP server.",
   dns_failure: "The server name was not found.", address_not_allowed: "Internal address. The server operator must allow this network.",
   certificate_invalid: "The certificate is not trusted.", connection_failed: "The server did not accept the connection.",
   timeout: "The server took too long to answer.", service_unavailable: "The service is not available now.",
   unexpected_answer: "The service did not answer as expected. A proxy may be changing the answer.", ioc_limit_reached: "The indicator limit of this tenant was reached." };
 const _SKIP_LABEL = { warninglist: "known false positives", unsupported_type: "types not imported", invalid_value: "invalid values",
   not_for_detection: "not for detection", low_score: "below the minimum score", no_longer_valid: "no longer valid",
-  combined_pattern: "conditions that only work together", without_reference: "without reference" };
+  combined_pattern: "conditions that only work together", without_reference: "without reference", sent_by_threatforge: "sent by ThreatForge" };
 
 function integrationStatus(link) {
   if (!link.ready) return '<div class="muted" style="font-size:13px">Saved without a usable key. Open Configure and enter it.</div>';
   const s = link.sync || {}, r = s.result;
   const lines = [];
   if (s.error_code) lines.push(`<div class="err">${esc(_INTG_ERRORS[s.error_code] || `Synchronization failed (${s.error_code}).`)} ThreatForge will try again.</div>`);
-  const sends = Boolean((link.config || {}).endpoint_url);
+  const sends = Boolean(link.sends);
   if (s.running) lines.push(`<div>${sends ? `Sending: ${esc(s.read)} sent` : `Synchronizing: ${esc(s.read)} read`}</div>`);
   lines.push(s.last_success_at ? `<div>Last ${sends ? "delivery" : "synchronization"}: ${_phWhen(s.last_success_at)}</div>` : '<div class="muted">Not synchronized yet.</div>');
-  if (r && "sent" in r) lines.push(`<div class="muted">${esc(r.sent)} sent · ${esc(r.revoked)} revoked in the last delivery · ${esc(r.total)} active on the other side</div>`);
+  if (r && "sent" in r) lines.push(`<div class="muted">${esc(r.sent)} sent · ${esc(r.revoked)} revoked in the last delivery · ${esc(r.total)} active on the other side${r.refused ? ` · ${esc(r.refused)} not accepted by the server` : ""}</div>`);
   else if (r && r.full && !r.read) {
     const tags = (link.config || {}).tags || [];
     lines.push(`<div class="muted">Nothing was found on the server.${tags.length ? ` Only attributes tagged ${esc(tags.join(", "))} are imported.` : ""}</div>`);
@@ -2950,7 +2950,7 @@ async function integrationSync(name) {
   } catch (e) { toast(e.message, true); }
 }
 async function integrationRemove(name, title) {
-  if (!confirm(`Disconnect ${title}? The API key and the origin records are deleted. The indicators stay.`)) return;
+  if (!confirm(`Disconnect ${title}? The API key and the origin records are deleted. The indicators stay, and what was already sent stays on the other side.`)) return;
   try { await api("DELETE", `/integrations/${name}/connections`); toast(`${title} disconnected`); viewIntegrations(); }
   catch (e) { toast(e.message, true); }
 }
@@ -3275,13 +3275,14 @@ function _intgRenderInput(fieldName, schema, currentValue, required) {
 
 const _INTG_SECRET_HELP = { token: "Sent as Authorization: Bearer. Leave blank if the address does not ask for one.",
   secret: "Signs each delivery with HMAC-SHA256, as in the webhooks. Optional.",
-  api_token: "Token of an OpenCTI user that only reads.", api_key: "Use a read-only key." };
+  api_token: "Token of an OpenCTI user that only reads.", api_key: "Use a read-only key.",
+  "misp_push.api_key": "Key of a MISP user that can write. Do not reuse the read-only key of the import." };
 
-function _intgRenderSecret(fieldName, required, alreadyOnFile) {
+function _intgRenderSecret(fieldName, required, alreadyOnFile, integration) {
   const label = `<label style="margin-top:12px">${esc(fieldName)}${required ? ' <span style="color:var(--red)">*</span>' : ""}</label>`;
   const hint = alreadyOnFile
     ? `<div class="muted" style="font-size:12px;margin-top:2px">A secret is already on file. Leave blank to keep it unchanged.</div>`
-    : `<div class="muted" style="font-size:12px;margin-top:2px">${esc(_INTG_SECRET_HELP[fieldName] || "")} Never displayed after saving.</div>`;
+    : `<div class="muted" style="font-size:12px;margin-top:2px">${esc(_INTG_SECRET_HELP[`${integration}.${fieldName}`] || _INTG_SECRET_HELP[fieldName] || "")} Never displayed after saving.</div>`;
   const ph = alreadyOnFile ? "•••••••• (on file)" : "";
   return `${label}${hint}<input type="password" autocomplete="off" data-intg-secret="${esc(fieldName)}" placeholder="${esc(ph)}" value="" style="width:100%">`;
 }
@@ -3344,7 +3345,7 @@ function _intgRenderModal(descriptor, current) {
   const configHtml = fieldOrder.map(f => {
     // Secret-looking fields inside config_schema get rendered as passwords.
     if (_intgIsSecretName(f)) {
-      return _intgRenderSecret(f, required.has(f), Boolean(storedSecrets[f]) && onFile);
+      return _intgRenderSecret(f, required.has(f), Boolean(storedSecrets[f]) && onFile, descriptor.name);
     }
     return _intgRenderInput(f, props[f] || {}, storedConfig[f] ?? (props[f] || {}).default, required.has(f));
   }).join("");
@@ -3354,7 +3355,7 @@ function _intgRenderModal(descriptor, current) {
     ...secretsSchema.optional.map(s => [s, false]),
   ];
   const secretsHtml = allSecrets.map(([s, req]) =>
-    _intgRenderSecret(s, req, Boolean(storedSecrets[s]) && onFile)
+    _intgRenderSecret(s, req, Boolean(storedSecrets[s]) && onFile, descriptor.name)
   ).join("");
 
   const readyBadge = current && current.ready

@@ -45,6 +45,9 @@ class Connector(Protocol):
 
     # ``seen(http, digests) -> {digest: count}`` instead of ``page``: see ``app.integrations.passwords``.
     # A connector that sends has ``push`` instead of ``page`` (see ``app.integrations.push``).
+    # ``push`` may answer ``{"refused": [references], "created": bool}``: what the other side did
+    # not keep, and that it had lost what was sent before. Optional: ``batch`` (size),
+    # ``verdict_only`` (a new score alone is not sent) and ``finish(http, config, secrets)``.
 
 
 REGISTRY: dict[str, IntegrationDescriptor] = {}
@@ -91,6 +94,13 @@ register_descriptor(IntegrationDescriptor(
     capabilities=("import_iocs", "scheduled_sync"),
     config_schema=schemas.MispConfig,
     description="Import published detection indicators from a MISP server. Read-only."))
+
+register_descriptor(IntegrationDescriptor(
+    name="misp_push", title="MISP delivery", feature=Feature.INTEGRATION_MISP,
+    capabilities=("push_misp", "scheduled_sync"),
+    config_schema=schemas.MispPushConfig,
+    description="Send your suspicious and malicious indicators to one event of a MISP server. "
+                "Uses its own key, with write permission."))
 
 register_descriptor(IntegrationDescriptor(
     name="opencti", title="OpenCTI", feature=Feature.INTEGRATION_OPENCTI,

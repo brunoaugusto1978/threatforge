@@ -321,10 +321,14 @@ def get_connection(name: str, request: Request,
 
 
 def _same_server(db: Session, tid: int, name: str, address: str) -> str | None:
-    """Another integration of this tenant, in the opposite direction, with the same host."""
+    """Another integration of this tenant, in the opposite direction, with the same host.
+
+    The two MISP integrations may share a server: each recognizes what the other brought."""
     sends = hasattr(integrations.get_connector(name), "push")
     for row in db.scalars(select(IntegrationConnection).where(
             IntegrationConnection.tenant_id == tid, IntegrationConnection.name != name)):
+        if {name, row.name} == {"misp", "misp_push"}:
+            continue
         if integrations.has_connector(row.name) and sends != hasattr(integrations.get_connector(row.name), "push"):
             theirs = str((row.config_json or {}).get(address_field(row.name)) or "")
             if theirs and urlsplit(theirs).hostname == urlsplit(address).hostname:
@@ -339,6 +343,7 @@ def _view(db: Session, row: IntegrationConnection, d) -> dict:
         return out
     state = sync.state_of(db, row)
     out["ready"] = _is_ready(row, d, d.name) and sync.has_secrets(state, secrets_spec_for(d.name).required)
+    out["sends"] = hasattr(integrations.get_connector(d.name), "push")
     out["sync"] = None if state is None else {
         "running": bool(state.progress), "read": ((state.progress or {}).get("counts") or {}).get("read", 0),
         "last_success_at": _iso(state.last_success_at), "next_run_at": _iso(state.next_run_at),
