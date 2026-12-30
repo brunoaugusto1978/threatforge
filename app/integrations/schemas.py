@@ -41,6 +41,11 @@ class GenericConfig(BaseModel):
     sync_interval_minutes: int = Field(60, ge=15, le=10080, description="Minutes between deliveries (15 to 10080)")
 
 
+class PwnedConfig(BaseModel):
+    # Fixed: the check is turned on or off, there is nothing to type.
+    base_url: Literal["https://api.pwnedpasswords.com"] = "https://api.pwnedpasswords.com"
+
+
 def address_field(name: str) -> str:
     """The config field with the address of the other side."""
     return "endpoint_url" if name == "generic" else "base_url"

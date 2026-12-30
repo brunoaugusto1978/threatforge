@@ -6,13 +6,19 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.16.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.17.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.16.0.md`](docs/RELEASE_NOTES_v0.16.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.17.0.md`](docs/RELEASE_NOTES_v0.17.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.17.0 — Leaked Password Protection
+
+Leaked passwords are stored as a reference that a copy of the database cannot reverse, and
+can be checked against public breaches (Enterprise). See
+[`docs/LEAKED_PASSWORDS.md`](docs/LEAKED_PASSWORDS.md).
 
 ### v0.16.0 — OpenCTI, STIX Delivery and Verified Takedown
 
@@ -243,10 +249,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.16.0`):
+Expected response (version tracks the current release, e.g. `0.17.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.16.0"}
+{"status":"ok","service":"threatforge","version":"0.17.0"}
 ```
 
 The API and UI will be available at:
@@ -742,7 +748,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.16.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.17.0 Community Preview**.
+ThreatForge v0.17.0 protects stored leaked passwords and checks them against public breaches.
 ThreatForge v0.16.0 adds the OpenCTI import and the delivery of indicators in STIX, TAXII and CSV.
 ThreatForge v0.15.0 checks the page of look-alike domains for phishing.
 ThreatForge v0.14.0 adds continuous brand monitoring with the Enterprise schedule.
@@ -805,7 +812,7 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | Premium enrichment — `enrichment.premium` | Locked (402) | Yes |
 | Automated feeds (stealer / breach / paste / dark & deep web) | No | Yes |
 | Continuous monitoring & real-time alerts | No | Yes |
-| k-anonymity breach enrichment (HIBP-style, hash-prefix only) | No | Yes |
+| Breach check of imported passwords (hash prefix only) — `feeds.enrichment` | Catalog (402) | Yes |
 | Active surface scanning (ports / Shodan / Censys, allowlisted) | No | Yes |
 | Commercial support, SLAs, indemnification | Community support | Yes |
 

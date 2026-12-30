@@ -60,7 +60,7 @@ def _sensitivity(detail: dict):
     d = detail or {}
     if "fingerprint" in d or "secret_masked" in d:
         return 1.0, "secret", "exposed secret/token fingerprint"
-    if "password_sha256" in d or "password_masked" in d:
+    if "password_ref" in d or "password_masked" in d:
         return 0.85, "credential", "leaked credential"
     if "email" in d or "person_label" in d:
         return 0.40, "pii", "personal data (PII)"

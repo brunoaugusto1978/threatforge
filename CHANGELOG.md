@@ -13,10 +13,31 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 ### Planned
 
 - Automated dark/deep-web feeds.
-- k-anonymity breach enrichment.
+- Breach enrichment by domain.
 - Sending indicators to MISP.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
+
+## [0.17.0] — 2026-12-30 — Leaked Password Protection
+
+### Security
+
+- Passwords in imported JSON were stored in clear when they were inside nested fields or
+  named `pass` or `senha`. They are removed on import and from existing records.
+- Leaked passwords were stored as a plain SHA-256. They are now an HMAC with a key kept
+  encrypted, and existing records are converted at the first start
+  ([`docs/LEAKED_PASSWORDS.md`](docs/LEAKED_PASSWORDS.md)). Hashes that come with a leak
+  are treated the same way. Migration `20261231_01_password`.
+
+### Added
+
+- Breach check of imported passwords with Pwned Passwords (Enterprise,
+  `feeds.enrichment`). Off until an administrator turns it on.
+
+### Changed
+
+- `password_sha256` is now `password_ref` in the finding details.
+- Imports of leaks are refused when the vault key that protects them is not available.
 
 ## [0.16.0] — 2026-12-30 — OpenCTI, STIX Delivery and Verified Takedown
 

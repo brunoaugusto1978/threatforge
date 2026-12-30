@@ -494,7 +494,7 @@ def render_case_stix_bundle(case, evidence, producer_name: str = "ThreatForge") 
 def render_credential_markdown(ident: dict, findings: list, related: list,
                                events: list, edition: str = "community") -> str:
     """Dossiê de identidade em Markdown. NUNCA inclui senha em claro (os findings
-    já vêm redigidos: só password_sha256/máscara). E-mails já mascarados por role."""
+    já vêm redigidos: só password_ref/máscara). E-mails já mascarados por role."""
     L = []
     L.append(f"# Credential dossier — {md_escape(ident.get('email'))}")
     L.append("")

@@ -7,10 +7,10 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import config, enterprise_adapter, features, integrations
+from app import config, enterprise_adapter, features, integrations, password_ref
 from app.auth import current_tenant_id, get_principal, require_viewer
 from app.bootstrap import ensure_operator
-from app.database import engine, get_db
+from app.database import SessionLocal, engine, get_db
 from app.models import Brand, BrandFinding, Observable, User
 from app.schema import create_schema
 from app.routers import (
@@ -60,6 +60,7 @@ async def _enterprise_feature_required(request: _Request, exc: features.Enterpri
     return _JSONResponse(status_code=402, content=features.payment_required_detail(exc.feature))
 
 create_schema(engine)
+password_ref.prepare_at_startup(SessionLocal)
 collection_runtime.bootstrap_enterprise_extensions(replace=True)
 enterprise_adapter.register_integration_extensions(integrations.register_connector)
 ensure_operator()

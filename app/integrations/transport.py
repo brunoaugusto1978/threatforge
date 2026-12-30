@@ -26,9 +26,9 @@ def check(base_url: str, *, exact: bool = False) -> str:
     return f"{dest.scheme}://{dest.netloc}{dest.path if exact else dest.path.rstrip('/')}"
 
 
-def client(base_url: str, *, timeout: float = 60.0):
+def client(base_url: str, *, timeout: float = 60.0, text: bool = False):
     """``http(method, path, headers, body)`` bound to one server. ``bytes`` are sent as they
-    are; an empty path is the configured address itself."""
+    are; an empty path is the configured address itself. ``text`` gives the answer as text."""
     def call(method: str, path: str, headers: dict, body=None):
         # Resolved again for each call; the checked address is the one used.
         url = base_url.rstrip("/") + path if path else base_url
@@ -41,6 +41,8 @@ def client(base_url: str, *, timeout: float = 60.0):
             raw, timeout=timeout, max_answer=MAX_ANSWER, ca_env=CA)
         if 300 <= status < 400:
             raise sender.SendError("redirect_refused", permanent=True)
+        if text:
+            return status, answer.decode("utf-8", "replace")
         try:
             return status, json.loads(answer) if answer else None
         except (ValueError, RecursionError):

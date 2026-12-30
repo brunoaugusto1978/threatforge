@@ -1,8 +1,8 @@
 """Credential Intelligence — aggregation per identity (email dossier).
 
 Materialized incrementally from credential_exposure findings inside the existing
-ingest pipeline. NEVER stores plaintext: only distinct password SHA-256 hashes
-(for unique-password counting and, later, reuse detection).
+ingest pipeline. NEVER stores plaintext: only distinct password references
+(``app.password_ref``), for unique-password counting and reuse detection.
 """
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def update_identity(db, tid: int, finding, outcome: str, principal=None) -> bool
 
     if outcome == "created":
         ci.leak_count = int(ci.leak_count or 0) + 1
-    pw = detail.get("password_sha256")
+    pw = detail.get("password_ref")
     if pw:
         ci.password_hashes = _add(ci.password_hashes or [], pw)
     ci.sources = _add(ci.sources or [], detail.get("source_kind") or finding.source)
@@ -98,7 +98,7 @@ def _fire_vip_alert(db, tid, ci, principal) -> None:
 
 
 def reuse_partner_count(db, tid: int, ci) -> int:
-    """Nº de outras identidades que compartilham ao menos um password_sha256."""
+    """Nº de outras identidades que compartilham ao menos uma senha (password_ref)."""
     hashes = set(ci.password_hashes or [])
     if not hashes:
         return 0

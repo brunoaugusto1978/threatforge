@@ -160,7 +160,7 @@ def identity_findings(identity_hash: str, db: Session = Depends(get_db),
 def password_reuse(db: Session = Depends(get_db),
                    principal: Principal = Depends(require_viewer),
                    tid: int = Depends(current_tenant_id)):
-    """Grupos de identidades que compartilham a MESMA senha (por password_sha256).
+    """Grupos de identidades que compartilham a MESMA senha (por password_ref).
 
     Nunca expõe o hash completo nem plaintext: o group id é um prefixo do hash.
     """
@@ -188,7 +188,7 @@ def password_reuse(db: Session = Depends(get_db),
 def related_identities(identity_hash: str, db: Session = Depends(get_db),
                        principal: Principal = Depends(require_viewer),
                        tid: int = Depends(current_tenant_id)):
-    """Identidades relacionadas por reuso de senha (compartilham password_sha256)."""
+    """Identidades relacionadas por reuso de senha (compartilham password_ref)."""
     ci = _owned(db, identity_hash, tid)
     hash_to_ids, by_id = _reuse_index(db, tid)
     partners = set()

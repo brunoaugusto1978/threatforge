@@ -24,7 +24,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import VaultSecret
+from app.models import PasswordKey, VaultSecret
 
 REF_PREFIX = "secretref://vault/"
 MAX_VALUE_BYTES = 8192
@@ -142,6 +142,8 @@ def rotate(db: Session) -> int:
         row.sealed = seal(key, value, _aad(row.tenant_id, row.id, row.scope, row.name))
         row.key_id = key_id
         changed += 1
+    from app import password_ref
+    changed += password_ref.rewrap(db)
     db.commit()
     return changed
 
@@ -161,6 +163,7 @@ def main(argv: list[str]) -> int:
                 return 0
             loaded = [key_id for key_id, _ in _keys()]
             used = Counter(db.scalars(select(VaultSecret.key_id)))
+            used.update(k for k in db.scalars(select(PasswordKey.key_id)) if not k.startswith("app:"))
             print(f"active key: {loaded[0]} | keys loaded: {len(loaded)}")
             for key_id, count in used.items():
                 print(f"secrets with {key_id}: {count}" + ("" if key_id in loaded else " (KEY MISSING)"))

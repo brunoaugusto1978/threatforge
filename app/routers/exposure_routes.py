@@ -11,16 +11,18 @@ Isolamento por tenant (cross-tenant -> 404). RBAC: viewer lê; analyst faz
 intake/import/triagem/abre case; admin gerencia assets e faz rollback de import.
 """
 import hashlib
+import logging
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
                      Request, UploadFile)
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, config, correlation, credential_intel, exposure_ingest as ing, risk
+from app import audit, config, correlation, credential_intel, exposure_ingest as ing, password_ref, risk, vault
 from app.auth import (Principal, current_tenant_id, require_admin,
                       require_analyst, require_viewer)
 from app.database import get_db
+from app.integrations import passwords
 from app.models import (ASSET_TYPES, EXPOSURE_MVP_TYPES, EXPOSURE_TYPES,
                         ExposureFinding, ExposureIngestBatch, InvestigationCase,
                         MonitoredAsset, utcnow)
@@ -28,6 +30,7 @@ from app.schemas import (ExposureFindingOut, ExposureIngestOut, ExposureIntake,
                          FindingTriage, MonitoredAssetCreate, MonitoredAssetOut,
                          MonitoredAssetUpdate)
 
+LOG = logging.getLogger("threatforge.exposure")
 router = APIRouter(prefix="/exposure", tags=["exposure"],
                    dependencies=[Depends(require_viewer)])
 
@@ -213,10 +216,19 @@ def _reliability_for(source, rel, cred):
     return (rel or d_rel), (cred or d_cred)
 
 
-def _persist_record(db, tid, rec, *, source, principal, ingest=None):
+def _references(db, tid):
+    try:
+        return password_ref.maker(db, tid)
+    except vault.VaultError as exc:
+        LOG.error("import refused, password references are not available: %s", exc.code)
+        raise HTTPException(status_code=503, detail="The key that protects leaked passwords is not available. "
+                            "Ask the server operator to check the vault key file.") from None
+
+
+def _persist_record(db, tid, rec, ref, *, source, principal, ingest=None):
     """Redige, calcula dedup e persiste (ou dedup). Retorna 'created'|'deduped'."""
     etype = rec["exposure_type"]
-    detail = ing.redact_detail(rec.get("detail") or {})
+    detail = ing.redact_detail(rec.get("detail") or {}, ref)
     dkey = ing.dedup_key(tid, etype, detail)
     existing = db.scalar(select(ExposureFinding).where(
         ExposureFinding.tenant_id == tid, ExposureFinding.dedup_key == dkey))
@@ -265,7 +277,12 @@ def intake_finding(payload: ExposureIntake, request: Request,
            "severity": payload.severity, "observed_at": payload.observed_at,
            "source_reliability": payload.source_reliability,
            "info_credibility": payload.info_credibility}
-    outcome, f = _persist_record(db, tid, rec, source=payload.source, principal=principal)
+    outcome, f = _persist_record(db, tid, rec, _references(db, tid), source=payload.source,
+                                 principal=principal)
+    if f.exposure_type == "credential_exposure":
+        queue = passwords.Queue(db, tid)
+        queue.add(f, ing.plain_password(rec["detail"]))
+        queue.close()
     db.commit()
     db.refresh(f)
     _audit(db, principal, tid, request, "exposure.intake", f.id,
@@ -288,6 +305,7 @@ def import_file(request: Request, file: UploadFile = File(...), parser: str = Fo
     text = raw.decode("utf-8", errors="replace")
     file_hash = hashlib.sha256(raw).hexdigest()
 
+    ref = _references(db, tid)
     batch = ExposureIngestBatch(
         tenant_id=tid, source="file_import",
         original_filename=(file.filename or "")[:512], source_file_hash=file_hash,
@@ -296,6 +314,7 @@ def import_file(request: Request, file: UploadFile = File(...), parser: str = Fo
     db.add(batch)
     db.flush()  # obtém batch.id
 
+    queue = passwords.Queue(db, tid)
     created = deduped = errors = total = 0
     for rec in ing.PARSERS[parser](text):
         total += 1
@@ -305,10 +324,13 @@ def import_file(request: Request, file: UploadFile = File(...), parser: str = Fo
         if rec.get("exposure_type") not in EXPOSURE_MVP_TYPES:
             errors += 1
             continue
-        outcome, _f = _persist_record(db, tid, rec, source="file_import",
-                                      principal=principal, ingest=batch)
+        outcome, f = _persist_record(db, tid, rec, ref, source="file_import",
+                                     principal=principal, ingest=batch)
         created += (outcome == "created")
         deduped += (outcome == "deduped")
+        if f.exposure_type == "credential_exposure":
+            queue.add(f, ing.plain_password(rec.get("detail")))
+    queue.close()
 
     batch.record_count = total
     batch.created_count = created

@@ -43,6 +43,7 @@ class Connector(Protocol):
         """Import. With ``cursor_paging = True`` it also receives ``after``, the ``next`` of
         the previous page. ``gone`` lists references to withdraw now."""
 
+    # ``seen(http, digests) -> {digest: count}`` instead of ``page``: see ``app.integrations.passwords``.
     # A connector that sends has ``push`` instead of ``page`` (see ``app.integrations.push``).
 
 
@@ -102,3 +103,10 @@ register_descriptor(IntegrationDescriptor(
     capabilities=("push_stix", "push_taxii", "push_csv", "scheduled_sync"),
     config_schema=schemas.GenericConfig,
     description="Send indicators to an address of your choice, as STIX 2.1, TAXII 2.1 or CSV."))
+
+register_descriptor(IntegrationDescriptor(
+    name="pwned", title="Breach check (Pwned Passwords)", feature=Feature.FEEDS_ENRICHMENT,
+    capabilities=("password_check",),
+    config_schema=schemas.PwnedConfig,
+    description="Shows which imported passwords already circulate in public breaches. "
+                "Only the first 5 characters of a hash are sent."))
