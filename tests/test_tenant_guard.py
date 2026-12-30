@@ -47,10 +47,14 @@ def saas(monkeypatch, tmp_path):
         "THREATFORGE_VAULT_KEY_FILE": str(key), "EVIDENCE_STORAGE_DIR": str(tmp_path / "evidence"),
         "BOOTSTRAP_OPERATOR_EMAIL": "op@plat.com", "BOOTSTRAP_OPERATOR_PASSWORD": _pw("Operator"),
         "THREATFORGE_INTEGRATION_ALLOWED_NETWORKS": "", "THREATFORGE_WEBHOOK_ALLOWED_NETWORKS": "",
+        "TRUSTED_PROXY_HOPS": "1", "SMTP_HOST": "mail.invalid", "SMTP_FROM": "noreply@example.com",
     }.items():
         monkeypatch.setenv(name, value)
     from fastapi.testclient import TestClient
+    from app import config
     from app.main import app
+    assert config.REQUIRE_MFA is True
+    monkeypatch.setattr(config, "REQUIRE_MFA", False)  # tested in test_account_security.py
 
     def signed_in(email, password):
         client = TestClient(app, base_url="https://testserver")

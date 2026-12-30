@@ -184,6 +184,41 @@ class User(Base):
     )
 
 
+class UserMfa(Base):
+    """Two-factor sign-in of one person. It counts only after ``enabled_at``."""
+    __tablename__ = "user_mfa"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    key_id: Mapped[str] = mapped_column(String(16))
+    sealed: Mapped[bytes] = mapped_column(LargeBinary)
+    recovery: Mapped[list] = mapped_column(JSON, default=list)  # hashes of the unused codes
+    last_step: Mapped[int] = mapped_column(BigInteger, default=0)  # a code cannot be used twice
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PasswordReset(Base):
+    """A recovery link that was sent. Only the hash of the token is stored."""
+    __tablename__ = "password_reset"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuthAttempt(Base):
+    """One attempt to sign in or to use a code. See ``app.throttle``."""
+    __tablename__ = "auth_attempt"
+    __table_args__ = (Index("ix_auth_attempt_key", "key", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, default=utcnow)
+
+
 class Observable(Base):
     __tablename__ = "observables"
     __table_args__ = (

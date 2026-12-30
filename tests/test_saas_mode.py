@@ -49,7 +49,8 @@ def test_startup_lists_everything_that_is_unsafe(fresh_app, monkeypatch, vault_k
         saas.check_at_startup()
     message = str(error.value)
     for name in ("DATABASE_URL", "COOKIE_SECURE", "APP_BASE_URL", "JWT_SECRET", "API_KEY must have",
-                 "THREATFORGE_VAULT_KEY_FILE", "INTEGRATION_ALLOWED_NETWORKS", "WEBHOOK_ALLOWED_NETWORKS"):
+                 "THREATFORGE_VAULT_KEY_FILE", "REQUIRE_MFA", "TRUSTED_PROXY_HOPS", "SMTP_HOST",
+                 "INTEGRATION_ALLOWED_NETWORKS", "WEBHOOK_ALLOWED_NETWORKS"):
         assert name in message
     assert "short-" not in message and "10.0.0.0" not in message
 
@@ -57,6 +58,10 @@ def test_startup_lists_everything_that_is_unsafe(fresh_app, monkeypatch, vault_k
     monkeypatch.setattr(config, "COOKIE_SECURE", True)
     monkeypatch.setattr(config, "APP_BASE_URL", "https://cti.example")
     monkeypatch.setattr(config, "API_KEY", "a" * 32)
+    monkeypatch.setattr(config, "REQUIRE_MFA", True)
+    monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 1)
+    monkeypatch.setattr(config, "SMTP_HOST", "mail.example")
+    monkeypatch.setattr(config, "SMTP_FROM", "noreply@example.com")
     monkeypatch.setenv("JWT_SECRET", "j" * 32)
     monkeypatch.setenv("THREATFORGE_VAULT_KEY_FILE", str(vault_key))
     monkeypatch.delenv("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS")

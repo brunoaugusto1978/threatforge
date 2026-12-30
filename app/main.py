@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import config, enterprise_adapter, features, integrations, password_ref, saas, tenant_guard
+from app import config, enterprise_adapter, features, integrations, mfa, password_ref, saas, tenant_guard
 from app.auth import current_tenant_id, get_principal, require_viewer
 from app.bootstrap import ensure_operator
 from app.database import SessionLocal, engine, get_db
@@ -64,6 +64,7 @@ create_schema(engine)
 if config.SAAS_MODE:
     tenant_guard.install(engine)
 password_ref.prepare_at_startup(SessionLocal)
+mfa.prepare_at_startup(SessionLocal)
 collection_runtime.bootstrap_enterprise_extensions(replace=True)
 enterprise_adapter.register_integration_extensions(integrations.register_connector)
 ensure_operator()
@@ -167,6 +168,7 @@ def index():
     return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers=UI_HEADERS)
 
 
+@app.get("/reset", include_in_schema=False)
 @app.get("/invite/accept", include_in_schema=False)
 def invite_accept_page():
     # mesma SPA; o app.js detecta o token na URL e mostra a tela de aceite

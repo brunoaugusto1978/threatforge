@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 ObservableType = Literal["ip", "domain", "url", "hash", "email", "cve"]
 
@@ -256,6 +256,35 @@ Role = Literal["admin", "analyst", "viewer"]
 class LoginRequest(BaseModel):
     email: str
     password: str
+    code: str | None = Field(default=None, max_length=40)  # authenticator app or recovery code
+
+
+class ForgotPassword(BaseModel):
+    email: str = Field(max_length=255)
+
+
+class ResetPassword(BaseModel):
+    token: str = Field(max_length=200)
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def _pw_ok(cls, v: str) -> str:
+        from app.security import check_password_strength
+        check_password_strength(v)
+        return v
+
+
+class MfaPassword(BaseModel):
+    password: str
+
+
+class MfaCode(BaseModel):
+    code: str = Field(max_length=40)
+
+
+class MfaConfirm(MfaPassword, MfaCode):
+    pass
 
 
 class UserCreate(BaseModel):
@@ -300,6 +329,7 @@ class UserOut(BaseModel):
     is_active: bool
     created_at: datetime
     last_login_at: datetime | None
+    mfa_enabled: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -311,6 +341,7 @@ class MeOut(BaseModel):
     is_operator: bool = False
     operator_role: str | None = None
     tenant_id: int | None = None
+    mfa_setup_required: bool = False
 
 
 class ChangePasswordRequest(BaseModel):
@@ -626,6 +657,7 @@ class OperatorOut(BaseModel):
     is_active: bool
     last_login_at: datetime | None
     created_at: datetime
+    mfa_enabled: bool = False
 
     model_config = {"from_attributes": True}
 

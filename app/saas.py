@@ -35,6 +35,12 @@ def problems() -> list[str]:
         found.append(f"JWT_SECRET must have at least {_MIN_SECRET} characters and differ from API_KEY")
     if config.API_KEY and len(config.API_KEY) < _MIN_SECRET:
         found.append(f"API_KEY must have at least {_MIN_SECRET} characters")
+    if not config.REQUIRE_MFA:
+        found.append("THREATFORGE_REQUIRE_MFA must not be false")
+    if config.TRUSTED_PROXY_HOPS < 1:
+        found.append("TRUSTED_PROXY_HOPS must be the number of proxies in front (1 or more)")
+    if not (config.SMTP_HOST and config.SMTP_FROM):
+        found.append("SMTP_HOST and SMTP_FROM must be set, for invitations and password recovery")
     if not vault.is_ready():
         found.append("THREATFORGE_VAULT_KEY_FILE must point to a valid key")
     # These open internal networks of the server to every customer at once.

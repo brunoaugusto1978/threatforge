@@ -36,9 +36,11 @@ _LOCK = 0x54464756  # "TFGV"
 SHARED = {"attack_techniques", "kev_entries", "password_key", "sync_state"}
 # Rows without tenant_id that belong to the customer of another row.
 THROUGH = {"enrichments": ("observable_id", "observables"),
-           "password_check": ("finding_id", "exposure_finding")}
+           "password_check": ("finding_id", "exposure_finding"),
+           "password_reset": ("user_id", "users"),
+           "user_mfa": ("user_id", "users")}
 # Used only before entering a customer or by operators.
-PLATFORM_ONLY = {"api_keys", "operator_tenant_access", "tenant_invites"}
+PLATFORM_ONLY = {"api_keys", "auth_attempt", "operator_tenant_access", "password_reset", "tenant_invites"}
 APPEND_ONLY = {"audit_logs"}
 
 _CURRENT = f"NULLIF(current_setting('{SETTING}', true), '')::integer"
@@ -54,12 +56,14 @@ def rules(tables: dict[str, set[str]]) -> dict[str, tuple[str, str]]:
             out[name] = ("SELECT", f"id = {_CURRENT}")
         elif name in THROUGH:
             column, parent = THROUGH[name]  # the policy of the parent also applies here
-            out[name] = ("SELECT, INSERT, UPDATE, DELETE",
+            out[name] = ("" if name in PLATFORM_ONLY else "SELECT, INSERT, UPDATE, DELETE",
                          f'EXISTS (SELECT 1 FROM "{parent}" p WHERE p.id = "{name}"."{column}")')
         elif "tenant_id" in columns:
             privileges = ("" if name in PLATFORM_ONLY else "SELECT, INSERT" if name in APPEND_ONLY
                           else "SELECT, INSERT, UPDATE, DELETE")
             out[name] = (privileges, f"tenant_id = {_CURRENT}")
+        elif name in PLATFORM_ONLY:
+            out[name] = ("", "false")
         else:
             raise RuntimeError(f"table {name} has no rule to separate customers")
     return out

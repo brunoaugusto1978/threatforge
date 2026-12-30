@@ -17,7 +17,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, tenant_guard
+from app import config, mfa, tenant_guard
 from app.database import get_db
 from app.models import ApiKey, OperatorTenantAccess, Tenant, User, utcnow
 from app.security import decode_token, verify_api_key
@@ -99,13 +99,21 @@ def ensure_tenant_active(db: Session, tenant_id: int | None) -> None:
         raise HTTPException(status_code=403, detail="The access of this organization is suspended.")
 
 
-def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
+def get_identity(request: Request, db: Session = Depends(get_db)) -> Principal:
+    """Who is calling, even if the two-factor setup is still missing. Only for ``/auth``."""
     principal = (_from_platform_key(request) or _from_tenant_api_key(request, db)
                  or _from_cookie(request, db))
     if principal is None:
         raise HTTPException(status_code=401, detail="Not authenticated.")
     if not principal.is_operator:
         ensure_tenant_active(db, principal.tenant_id)
+    return principal
+
+
+def get_principal(principal: Principal = Depends(get_identity), db: Session = Depends(get_db)) -> Principal:
+    if principal.kind == "user" and mfa.setup_required(db, principal.user_id):
+        raise HTTPException(status_code=403, detail={
+            "error": "mfa_setup_required", "message": "Turn on the two-factor sign-in to continue."})
     return principal
 
 
