@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from app import config, enterprise_adapter
+from app import config, enterprise_adapter, tenant_guard
 from app.models import Tenant, User
 
 WARN_DAYS = 14
@@ -48,7 +48,9 @@ def _ensure(db: Session, name: str, count, label: str) -> None:
     if db.get_bind().dialect.name == "postgresql":
         # Two simultaneous registrations must not take the same last seat.
         db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
-    if count(db) >= limit:
+    with tenant_guard.platform(db):  # the license covers the whole installation
+        used = count(db)
+    if used >= limit:
         raise HTTPException(status_code=402, detail=(
             f"License limit reached: {limit} active {label}. "
             f"Contact {config.THREATFORGE_ENTERPRISE_CONTACT_EMAIL} to increase it."))

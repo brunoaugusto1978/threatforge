@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import config, exposure_ingest as ing, vault
+from app import config, exposure_ingest as ing, tenant_guard, vault
 from app.models import CredentialIdentity, ExposureFinding, InvestigationCase, PasswordKey
 
 LOG = logging.getLogger("threatforge.password_ref")
@@ -64,7 +64,8 @@ def maker(db: Session, tenant_id: int):
     """``digest -> reference`` for one tenant. Raises ``VaultError`` without the key."""
     row = db.get(PasswordKey, 1)
     if row is None:
-        prepare(db)
+        with tenant_guard.platform(db):  # the key serves the whole installation
+            prepare(db)
         row = db.get(PasswordKey, 1)
     key = _open(row, _wrapping_keys())
     return lambda digest: reference(key, tenant_id, digest)

@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, license_limits
-from app.auth import Principal, current_tenant_id, get_principal, require_admin
+from app import audit, config, license_limits, tenant_guard
+from app.auth import Principal, current_tenant_id, ensure_tenant_active, get_principal, require_admin
 from app.database import get_db
 from app.models import User, utcnow
 from app.schemas import (
@@ -81,6 +81,8 @@ def login(payload: LoginRequest, request: Request, response: Response,
         raise HTTPException(status_code=401, detail="Credenciais inválidas.")
 
     _login_attempts.pop(email, None)
+    if not user.is_operator:
+        ensure_tenant_active(db, user.tenant_id)
     user.last_login_at = utcnow()
     # transparent hash migration (PBKDF2 -> Argon2) without changing the password version.
     # protected: a legacy password outside the new policy must not block login.
@@ -139,7 +141,7 @@ def change_password(
     # reissues this session cookie with the new version so the user is not logged out
     token = create_token(sub=str(user.id), role=user.role, pwd_version=user.pwd_version)
     _set_session_cookie(response, token)
-    audit.record(db, actor=user.email, actor_role=user.role,
+    audit.record(db, actor=user.email, actor_role=user.role, tenant_id=user.tenant_id,
                  action="auth.change_password", target_type="user", target_id=user.id,
                  request=request)
     return {"ok": True}
@@ -150,7 +152,9 @@ def change_password(
 def create_user(payload: UserCreate, request: Request, db: Session = Depends(get_db),
                 principal: Principal = Depends(require_admin),
                 tid: int = Depends(current_tenant_id)):
-    if db.scalar(select(User).where(User.email == payload.email)):
+    with tenant_guard.platform(db):  # an e-mail is unique in the whole installation
+        taken = db.scalar(select(User.id).where(User.email == payload.email)) is not None
+    if taken:
         raise HTTPException(status_code=409, detail="E-mail já cadastrado.")
     license_limits.ensure_user_seat(db)
     user = User(

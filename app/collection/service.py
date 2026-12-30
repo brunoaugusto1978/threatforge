@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from app.collection import outbox as outbox_helpers
 from app.collection import registry as _registry
+from app import tenant_guard, vault
 from app.collection import secrets as secret_resolver
 from app.collection.contracts import ProviderIdentity
 from app.models import (
@@ -94,13 +95,14 @@ def _require_registered_alert_channel(channel_type: str) -> str:
 def create_connection(
     db: Session, *, tenant_id: int, provider: str, name: str,
     payload: dict | None = None, secret_refs: dict[str, str] | None = None,
-    actor: str | None = None,
+    secret_values: dict[str, str] | None = None, actor: str | None = None,
 ) -> CollectionConnection:
     """Create a disabled connection without persisting cleartext secrets.
 
     ``payload`` is fail-closed through the provider schema.  ``secret_refs`` is
     the preferred Phase 2A path: callers submit only validated opaque Secret
-    Resolver references such as ``secretref://env/THREATFORGE_...``.
+    Resolver references such as ``secretref://env/THREATFORGE_...``.  A value in
+    ``secret_values`` is encrypted in the vault, bound to this tenant.
     """
     provider = _require_registered_provider(provider)
     split = secret_resolver.classify_payload(payload or {}, provider=provider)
@@ -111,6 +113,9 @@ def create_connection(
         ref = secret_resolver.validate_opaque_ref(raw_ref)
         refs[key] = ref
         metadata[key] = {"present": True, "kind": "opaque_ref", "masked": "***"}
+    for key, value in (secret_values or {}).items():
+        refs[key] = vault.store(db, tenant_id=tenant_id, scope="collection", name=key, value=value)
+        metadata[key] = {"present": True, "kind": "vault", "masked": "***"}
     conn = CollectionConnection(
         tenant_id=tenant_id, provider=provider, name=name,
         enabled=False, status="pending",
@@ -144,15 +149,16 @@ def bind_bot_identity(
             f"identity provider {identity.provider!r} does not match "
             f"connection provider {conn.provider!r}")
     if enable:
-        clash = db.execute(
-            select(CollectionConnection.id).where(
-                CollectionConnection.provider == identity.provider,
-                CollectionConnection.provider_account_ref == identity.account_ref,
-                CollectionConnection.enabled.is_(True),
-                CollectionConnection.deleted_at.is_(None),
-                CollectionConnection.id != connection_id,
-            )
-        ).first()
+        with tenant_guard.platform(db):  # one bot serves a single customer
+            clash = db.execute(
+                select(CollectionConnection.id).where(
+                    CollectionConnection.provider == identity.provider,
+                    CollectionConnection.provider_account_ref == identity.account_ref,
+                    CollectionConnection.enabled.is_(True),
+                    CollectionConnection.deleted_at.is_(None),
+                    CollectionConnection.id != connection_id,
+                )
+            ).first()
         if clash is not None:
             raise IdentityConflict(
                 f"bot identity {identity.account_ref!r} already active in another connection")
@@ -188,6 +194,8 @@ def soft_delete_connection(db: Session, *, tenant_id: int, connection_id: int,
     conn.revoked_by = actor
     conn.deleted_at = now
     conn.deleted_by = actor
+    for ref in (conn.secret_refs or {}).values():
+        vault.delete(db, tenant_id=tenant_id, ref=ref)
     db.flush()
     return conn
 

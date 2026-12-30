@@ -27,6 +27,7 @@ from app.collection import (
     intelligence_analysis,
     registry,
     runtime,
+    secrets,
     service,
 )
 from app.database import SessionLocal
@@ -34,6 +35,7 @@ from app.models import (
     CollectionConnection,
     CollectionEvent,
     CollectionSource,
+    Tenant,
     utcnow,
 )
 
@@ -192,7 +194,8 @@ def run_connection_once(
         )
 
     try:
-        batch = provider.poll(secret_ref, conn.cursor, conn.config_json or {})
+        with secrets.tenant_vault(db, tenant_id):
+            batch = provider.poll(secret_ref, conn.cursor, conn.config_json or {})
     except Exception as exc:  # provider boundary: sanitize, never log str(exc)
         diagnostic = runtime.provider_diagnostic(exc)
         _record_failure_health(
@@ -351,7 +354,8 @@ def run_connection_once(
 def run_all_once(db: Session) -> list[WorkerOutcome]:
     rows = list(
         db.scalars(
-            select(CollectionConnection).where(
+            select(CollectionConnection).join(Tenant, Tenant.id == CollectionConnection.tenant_id).where(
+                Tenant.status == "active",
                 CollectionConnection.enabled.is_(True),
                 CollectionConnection.status == "active",
                 CollectionConnection.deleted_at.is_(None),

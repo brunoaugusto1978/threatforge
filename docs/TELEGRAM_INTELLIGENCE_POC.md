@@ -40,8 +40,10 @@ migration.
 
 ## Secret handling
 
-Never paste the bot token into source metadata. Create a local file readable by
-the container and reference it with:
+Type the bot token in **Add connection**. It is stored encrypted in the secret vault
+([`WEBHOOKS.md`](WEBHOOKS.md), step 1), bound to the customer, and never shown again.
+
+While the server has a single customer, a file readable by the container also works:
 
     secretref://file/telegram-collection-bot-token
 

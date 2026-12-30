@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from types import SimpleNamespace
 
 from app.collection.contracts import (
@@ -11,6 +12,12 @@ from app.collection.contracts import (
 
 def _pw(label: str) -> str:
     return f"{label}Aa12345!"
+
+
+def _vault(monkeypatch, tmp_path):
+    path = tmp_path / "vault.key"
+    path.write_text(base64.b64encode(b"k" * 32).decode())
+    monkeypatch.setenv("THREATFORGE_VAULT_KEY_FILE", str(path))
 
 
 def _enable(monkeypatch):
@@ -163,7 +170,8 @@ def test_invalid_secret_reference_is_rejected_without_persistence(
     assert tenant_admin_client.get("/collection/connections").json() == []
 
 
-def test_direct_id_access_is_tenant_scoped(fresh_app, monkeypatch):
+def test_direct_id_access_is_tenant_scoped(fresh_app, monkeypatch, tmp_path):
+    _vault(monkeypatch, tmp_path)
     _enable(monkeypatch)
     _register_fake()
     op = fresh_app
@@ -179,7 +187,7 @@ def test_direct_id_access_is_tenant_scoped(fresh_app, monkeypatch):
         json={
             "name": "tenant-a-bot",
             "provider": "telegram",
-            "bot_token_ref": "secretref://env/THREATFORGE_TEST_BOT_TOKEN",
+            "bot_token": "123456:only-for-this-test",
         },
     )
     assert created.status_code == 201, created.text
@@ -362,7 +370,8 @@ def test_source_verification_request_rejects_cross_connection_source(
     assert response.json()["detail"] == "Source not found for connection."
 
 
-def test_source_verification_status_is_tenant_scoped(fresh_app, monkeypatch):
+def test_source_verification_status_is_tenant_scoped(fresh_app, monkeypatch, tmp_path):
+    _vault(monkeypatch, tmp_path)
     _enable(monkeypatch)
     _register_fake()
     op = fresh_app
@@ -378,7 +387,7 @@ def test_source_verification_status_is_tenant_scoped(fresh_app, monkeypatch):
         json={
             "name": "tenant-a-verification",
             "provider": "telegram",
-            "bot_token_ref": "secretref://file/tenant-a-verification-token",
+            "bot_token": "123456:only-for-this-test",
         },
     )
     assert connection.status_code == 201, connection.text
