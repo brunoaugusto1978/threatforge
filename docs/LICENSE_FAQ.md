@@ -40,6 +40,7 @@ network-copyleft obligation and grants access to the Enterprise capabilities.
 | Modify Community and offer it to external users over a network, **and** publish your modified source to those users | OK | No |
 | Modify Community and run it as a **closed-source** SaaS without publishing your changes | Not permitted | **Yes** |
 | Embed ThreatForge in a proprietary product you distribute without source | Not permitted | **Yes** |
+| Serve several organizations in one installation, or turn on the SaaS mode | Locked: one organization | **Yes** |
 | Want premium PDF export, MISP/OpenCTI connectors, feeds, realtime, enrichment | Locked (HTTP 402) | **Yes** |
 
 ## Contributing

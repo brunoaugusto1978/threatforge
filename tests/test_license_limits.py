@@ -73,7 +73,7 @@ def test_absent_or_invalid_limit_does_not_block(licensed, limits):
     assert _new_user(licensed, "one").status_code == 201
 
 
-def test_expired_license_and_community_have_no_limit(licensed, monkeypatch):
+def test_expired_license_and_community_have_no_limit_of_users(licensed, monkeypatch):
     from app import config
     licensed.set_limits(valid=False, reason="expired", max_users=1)
     assert _new_user(licensed, "one").status_code == 201
@@ -94,6 +94,43 @@ def test_tenant_limit_on_create_and_reactivate(licensed, operator):
     assert operator.patch(f"/tenants/{tid}", params={"status": "suspended"}).status_code == 200
     licensed.set_limits(max_tenants=1)
     assert operator.patch(f"/tenants/{tid}", params={"status": "active"}).status_code == 402
+
+
+def test_community_serves_one_organization(licensed, operator, monkeypatch):
+    from app import config, license_limits
+    monkeypatch.setattr(license_limits, "COMMUNITY_TENANTS", 1)
+    body = lambda n: {"name": n, "admin_email": f"{n}@test.com", "admin_password": "Second12345!"}  # noqa: E731
+    create = lambda n: operator.post("/tenants", json=body(n))  # noqa: E731
+    refused = create("second")
+    assert refused.status_code == 402 and "Community serves one organization" in refused.json()["detail"]
+    assert [_new_user(licensed, f"u{i}").status_code for i in range(3)] == [201] * 3  # people have no limit
+
+    licensed.set_limits(max_tenants=3)
+    second = create("second")
+    assert second.status_code == 201, second.text
+    # Without a valid license nobody loses access, but nothing is added or turned on again.
+    licensed.set_limits(valid=False, reason="expired", max_tenants=3)
+    assert create("third").status_code == 402 and licensed.get("/brands").status_code == 200
+    tid = second.json()["id"]
+    assert operator.patch(f"/tenants/{tid}", params={"status": "suspended"}).status_code == 200
+    assert create("third").status_code == 402
+    assert operator.patch(f"/tenants/{tid}", params={"status": "active"}).status_code == 402
+    monkeypatch.setattr(config, "EDITION", "community")
+    assert create("third").status_code == 402
+
+
+def test_only_enterprise_can_turn_on_the_saas_mode(licensed, monkeypatch):
+    from app import config, saas
+    needs = lambda: any("Enterprise license" in p for p in saas.problems())  # noqa: E731
+    assert needs()
+    licensed.set_limits()
+    assert not needs()
+    licensed.set_limits(valid=False, reason="expired")
+    assert not needs()  # a service that is running does not stop
+    licensed.set_limits(valid=False, reason="invalid_signature")
+    assert needs()
+    monkeypatch.setattr(config, "EDITION", "community")
+    assert needs()
 
 
 def test_invite_cannot_bypass_the_limit(licensed, operator):

@@ -18,6 +18,9 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ### Changed
 
+- **Community serves one organization**, with any number of users. Registering a second one, or
+  turning on the SaaS mode, needs an Enterprise license. An installation that already has
+  several keeps them.
 - The limit of sign-in attempts is kept in the database: it survives a restart and holds with
   several servers.
 - SaaS mode also requires the two-factor sign-in, a mail server and `TRUSTED_PROXY_HOPS`.

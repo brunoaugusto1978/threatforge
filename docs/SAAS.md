@@ -1,6 +1,7 @@
 # SaaS mode
 
-For one installation that serves several customers over the internet. An installation that
+For one installation that serves several customers over the internet. Needs a ThreatForge
+Enterprise license: Community serves one organization. An installation that
 belongs to one company does not need it.
 
 > **Not ready for real customers yet.** Still missing: resources per customer, and export and

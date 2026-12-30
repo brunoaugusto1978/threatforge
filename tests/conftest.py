@@ -113,6 +113,11 @@ def fresh_app(monkeypatch, tmp_path):
         tenant_guard.install(engine)
         tenant_guard.ENABLED = True
 
+    # Most tests need several organizations to prove the isolation. The real limit is
+    # tested in test_license_limits.py.
+    from app import license_limits
+    monkeypatch.setattr(license_limits, "COMMUNITY_TENANTS", 100)
+
     # Same result with or without the private package installed in this environment.
     integrations._IMPLS.clear()
     # Tests never ask real registries or DNS whether a page was removed.

@@ -36,7 +36,7 @@ def _connect(client, **secret):
 
 # ---------- startup ----------
 def test_startup_lists_everything_that_is_unsafe(fresh_app, monkeypatch, vault_key):
-    from app import config, saas
+    from app import config, license_limits, saas
     saas.check_at_startup()  # off: nothing is required
     monkeypatch.setattr(config, "SAAS_MODE", True)
     monkeypatch.setattr(config, "DATABASE_URL", "sqlite:///x.db")
@@ -48,7 +48,7 @@ def test_startup_lists_everything_that_is_unsafe(fresh_app, monkeypatch, vault_k
     with pytest.raises(RuntimeError) as error:
         saas.check_at_startup()
     message = str(error.value)
-    for name in ("DATABASE_URL", "COOKIE_SECURE", "APP_BASE_URL", "JWT_SECRET", "API_KEY must have",
+    for name in ("Enterprise license", "DATABASE_URL", "COOKIE_SECURE", "APP_BASE_URL", "JWT_SECRET", "API_KEY must have",
                  "THREATFORGE_VAULT_KEY_FILE", "REQUIRE_MFA", "TRUSTED_PROXY_HOPS", "SMTP_HOST",
                  "INTEGRATION_ALLOWED_NETWORKS", "WEBHOOK_ALLOWED_NETWORKS"):
         assert name in message
@@ -57,6 +57,7 @@ def test_startup_lists_everything_that_is_unsafe(fresh_app, monkeypatch, vault_k
     monkeypatch.setattr(config, "DATABASE_URL", "postgresql+psycopg2://u:p@db/x")
     monkeypatch.setattr(config, "COOKIE_SECURE", True)
     monkeypatch.setattr(config, "APP_BASE_URL", "https://cti.example")
+    monkeypatch.setattr(license_limits, "can_serve_several_organizations", lambda: True)
     monkeypatch.setattr(config, "API_KEY", "a" * 32)
     monkeypatch.setattr(config, "REQUIRE_MFA", True)
     monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 1)

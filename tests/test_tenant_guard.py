@@ -43,6 +43,7 @@ def saas(monkeypatch, tmp_path):
     key.write_text(base64.b64encode(os.urandom(32)).decode())
     for name, value in {
         "DATABASE_URL": conftest._empty_postgres(), "THREATFORGE_SAAS_MODE": "true", "COOKIE_SECURE": "true",
+        "THREATFORGE_EDITION": "enterprise",
         "APP_BASE_URL": "https://cti.example", "JWT_SECRET": "j" * 40, "API_KEY": "k" * 40,
         "THREATFORGE_VAULT_KEY_FILE": str(key), "EVIDENCE_STORAGE_DIR": str(tmp_path / "evidence"),
         "BOOTSTRAP_OPERATOR_EMAIL": "op@plat.com", "BOOTSTRAP_OPERATOR_PASSWORD": _pw("Operator"),
@@ -50,6 +51,9 @@ def saas(monkeypatch, tmp_path):
         "TRUSTED_PROXY_HOPS": "1", "SMTP_HOST": "mail.invalid", "SMTP_FROM": "noreply@example.com",
     }.items():
         monkeypatch.setenv(name, value)
+    from app import enterprise_adapter
+    monkeypatch.setattr(enterprise_adapter, "get_enterprise_status", lambda: {
+        "available": True, "valid": True, "reason": None, "limits": {}, "features": []})
     from fastapi.testclient import TestClient
     from app import config
     from app.main import app
