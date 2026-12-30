@@ -4,7 +4,7 @@ set -Eeuo pipefail
 COMMUNITY_DIR="${1:-$HOME/threatforge}"
 ENTERPRISE_DIR="${2:-$HOME/threatforge-enterprise}"
 BUILD_DIR="$COMMUNITY_DIR/.enterprise-build"
-IMAGE="threatforge-enterprise-api:0.17.1-local"
+IMAGE="threatforge-enterprise-api:0.18.0-local"
 
 cd "$COMMUNITY_DIR"
 

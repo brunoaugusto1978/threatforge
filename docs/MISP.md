@@ -35,4 +35,5 @@ counted. Address ranges are counted as invalid values.
   is published again, or in the weekly run. Nothing is deleted.
 - Limit: 200,000 indicators per customer.
 
-Nothing is sent to MISP.
+This integration sends nothing to MISP. To send your indicators, see
+[`MISP_DELIVERY.md`](MISP_DELIVERY.md). What ThreatForge sent is skipped by the import.

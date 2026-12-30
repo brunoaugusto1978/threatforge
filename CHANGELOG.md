@@ -14,9 +14,21 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 - Automated dark/deep-web feeds.
 - Breach enrichment by domain.
-- Sending indicators to MISP.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
+
+## [0.18.0] — 2026-12-30 — Delivery to MISP
+
+### Added
+
+- MISP delivery (Enterprise, `integration.misp`): sends suspicious and malicious indicators
+  to one event of a MISP server, with its own write key. Off until an administrator
+  configures it ([`docs/MISP_DELIVERY.md`](docs/MISP_DELIVERY.md)).
+
+### Changed
+
+- The import from MISP skips what ThreatForge itself sent there.
+- Enterprise 0.17 rejects this version: upgrade both packages together.
 
 ## [0.17.1] — 2026-12-30 — Complete Import Undo
 

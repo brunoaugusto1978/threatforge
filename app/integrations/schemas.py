@@ -25,6 +25,15 @@ class MispConfig(BaseModel):
     sync_interval_minutes: int = Field(60, ge=15, le=10080, description="Minutes between synchronizations (15 to 10080)")
 
 
+class MispPushConfig(BaseModel):
+    base_url: str = Field(..., max_length=2048, description="Address of the MISP server, e.g. https://misp.example.org")
+    minimum_verdict: Literal["suspicious", "malicious"] = Field(
+        "suspicious", description="Send indicators with at least this verdict.")
+    publish: bool = Field(False, description="Keep the event published in MISP. MISP removes the published mark at every change. "
+                          "Off: a person publishes it when they decide. The event is visible only to your organization until someone changes its distribution.")
+    sync_interval_minutes: int = Field(60, ge=15, le=10080, description="Minutes between deliveries (15 to 10080)")
+
+
 class OpenctiConfig(BaseModel):
     base_url: str = Field(..., max_length=2048, description="Address of the OpenCTI server, e.g. https://opencti.example.org")
     min_score: int = Field(0, ge=0, le=100, description="Import only indicators with at least this score (0 to 100)")
@@ -75,6 +84,7 @@ class SecretSpec:
 # and only records ``{"present": true, "masked": "***"}`` per name.
 SECRETS_SPEC: dict[str, SecretSpec] = {
     "misp": SecretSpec(required=("api_key",)),
+    "misp_push": SecretSpec(required=("api_key",)),
     "opencti": SecretSpec(required=("api_token",)),
     "generic": SecretSpec(optional=("token", "secret")),
 }

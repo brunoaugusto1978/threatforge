@@ -139,7 +139,11 @@ def _begin(state: IntegrationSync, now: datetime) -> dict:
 def _store(db: Session, row: IntegrationConnection, run: str, items: list, counts: dict) -> None:
     wanted: dict[tuple[str, str], None] = {}
     links: dict[tuple[str, tuple[str, str]], dict] = {}
+    tenant = db.get(Tenant, row.tenant_id)
     for item in items:
+        if push.is_own(tenant, str(item["event_ref"]), str(item["external_id"])):
+            counts["skipped"]["sent_by_threatforge"] = counts["skipped"].get("sent_by_threatforge", 0) + 1
+            continue
         for kind, raw in item["indicators"]:
             try:
                 key = (kind, validate_observable(kind, raw))

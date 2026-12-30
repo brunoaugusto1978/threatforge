@@ -338,7 +338,7 @@ def test_overview_never_exposes_integration_secrets_or_raw_config(tenant_admin_c
         assert banned not in flat, banned
 
     integrations = {it["name"]: it for it in body["integrations"]}
-    assert set(integrations) == {"misp", "opencti", "generic", "pwned", "telegram-intelligence"}
+    assert set(integrations) == {"misp", "misp_push", "opencti", "generic", "pwned", "telegram-intelligence"}
     # Saved, but no data was ever exchanged: configured is not connected.
     assert integrations["generic"]["connected"] is False
     assert integrations["generic"]["connection_enabled"] is True
@@ -358,7 +358,7 @@ def test_overview_never_exposes_integration_secrets_or_raw_config(tenant_admin_c
         assert set(it) == safe_fields
 
     assert body["summary"]["integrations_connected"] == 0
-    assert body["summary"]["integrations_catalog_total"] == 5
+    assert body["summary"]["integrations_catalog_total"] == 6
 
 
 # ---------------------------------------------------------------------------

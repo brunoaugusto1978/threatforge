@@ -6,13 +6,18 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.17.1 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.18.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.17.1.md`](docs/RELEASE_NOTES_v0.17.1.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.18.0.md`](docs/RELEASE_NOTES_v0.18.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.18.0 — Delivery to MISP
+
+Send your suspicious and malicious indicators to an event of a MISP server (Enterprise
+connector). See [`docs/MISP_DELIVERY.md`](docs/MISP_DELIVERY.md).
 
 ### v0.17.1 — Complete Import Undo
 
@@ -254,10 +259,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.17.1`):
+Expected response (version tracks the current release, e.g. `0.18.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.17.1"}
+{"status":"ok","service":"threatforge","version":"0.18.0"}
 ```
 
 The API and UI will be available at:
@@ -753,7 +758,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.17.1 Community Preview**.
+ThreatForge Community is currently prepared for **v0.18.0 Community Preview**.
+ThreatForge v0.18.0 adds the delivery of indicators to MISP.
 ThreatForge v0.17.1 completes the undo of imports and makes Telegram findings readable.
 ThreatForge v0.17.0 protects stored leaked passwords and checks them against public breaches.
 ThreatForge v0.16.0 adds the OpenCTI import and the delivery of indicators in STIX, TAXII and CSV.
@@ -809,7 +815,7 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | Investigation cases, evidence, notes, operational review history | Yes | Yes |
 | Markdown / JSON export, partial STIX 2.1 export | Yes | Yes |
 | PDF export (cases, credential dossiers) — `export.pdf` | Locked (402) | Yes |
-| MISP and OpenCTI import, STIX/TAXII/CSV delivery — `integration.*` | Catalog (402) | Yes |
+| MISP and OpenCTI import, MISP and STIX/TAXII/CSV delivery — `integration.*` | Catalog (402) | Yes |
 | Intelligence Workspace operational catalog and provider-neutral UI | Visible catalog / locked event access | Yes |
 | Telegram Intelligence authorized inbound collection — `collection.telegram` | Locked (402) | Yes |
 | Telegram Intelligence analysis — `analysis.telegram` | Locked (402) | Yes |
