@@ -5,9 +5,12 @@ import logging
 import os
 import time
 
-from app import enterprise_adapter, features, integrations, vault
+from sqlalchemy import select
+
+from app import enterprise_adapter, features, integrations, saas, tenant_guard, vault
 from app.collection import healthcheck
 from app.integrations import sync
+from app.models import IntegrationSync
 
 LOG = logging.getLogger("threatforge.integrations.worker")
 
@@ -20,14 +23,19 @@ def licensed() -> bool:
 def run_once(session_factory) -> dict:
     with session_factory() as db:
         ids = sync.claim(db)
-    return {connection_id: sync.run(session_factory, connection_id, beat=healthcheck.touch_heartbeat)
-            for connection_id in ids}
+    result = {}
+    for connection_id in ids:
+        own = tenant_guard.sessions_of(session_factory, select(IntegrationSync.tenant_id).where(
+            IntegrationSync.connection_id == connection_id))
+        result[connection_id] = sync.run(own, connection_id, beat=healthcheck.touch_heartbeat)
+    return result
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO)
     from app.database import SessionLocal
 
+    saas.separate_customers()
     enterprise_adapter.register_integration_extensions(integrations.register_connector)
     if not licensed():
         LOG.error("no licensed integration; worker will not start")

@@ -10,11 +10,22 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+### Planned
+
+- Automated dark/deep-web feeds.
+- Breach enrichment by domain.
+- Additional Enterprise operational and reporting capabilities tracked in
+  [`ROADMAP.md`](ROADMAP.md).
+
+## [0.20.0] — 2026-12-30 — Account Security
+
 ### Added
 
 - Two-factor sign-in with an authenticator app and recovery codes, optional or mandatory
   (`THREATFORGE_REQUIRE_MFA`), and password recovery by e-mail
   ([`docs/ACCOUNT_SECURITY.md`](docs/ACCOUNT_SECURITY.md)). Migration `20270101_01_account`.
+- Alerts by e-mail for the team of an organization, with Enterprise
+  ([`docs/EMAIL_ALERTS.md`](docs/EMAIL_ALERTS.md)).
 
 ### Changed
 
@@ -24,23 +35,22 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - The limit of sign-in attempts is kept in the database: it survives a restart and holds with
   several servers.
 - SaaS mode also requires the two-factor sign-in, a mail server and `TRUSTED_PROXY_HOPS`.
+- **The SaaS mode is now part of the Enterprise package**, including the separation of the
+  customers inside the database. Community alone does not start with it.
+- In SaaS mode, the background workers also reach one customer at a time.
 
 ### Fixed
 
 - The invitation e-mail said "as administrator" for every role.
+- With Docker Compose, `APP_BASE_URL` and `INVITE_TTL_HOURS` from `.env` did not reach the
+  application: the links of invitations always pointed to `http://localhost:8000`, and the SaaS
+  mode did not start.
 
 ### Security
 
 - A support operator could send an invitation to an account that already existed, use the link
   and choose its password: the administrator of an assigned customer, or a platform operator,
   who lost that role. An invitation no longer opens these accounts.
-
-### Planned
-
-- Automated dark/deep-web feeds.
-- Breach enrichment by domain.
-- Additional Enterprise operational and reporting capabilities tracked in
-  [`ROADMAP.md`](ROADMAP.md).
 
 ## [0.19.0] — 2026-12-30 — SaaS Foundation
 

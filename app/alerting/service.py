@@ -1,4 +1,4 @@
-"""Webhook channels, event queue and delivery state.
+"""Webhook channels, event queue and delivery state. E-mail is in ``email_alerts``.
 
 Events are written in the caller's transaction and delivered later by
 ``app.alerting.worker``. Delivery is at-least-once: receivers must ignore a
@@ -15,7 +15,7 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import vault
+from app import enterprise_adapter, license_limits, vault
 from app.alerting import sender
 from app.models import AlertOutbox, Tenant, TenantAlertChannel, utcnow
 
@@ -35,10 +35,15 @@ KEEP = timedelta(days=30)
 
 
 # ---------- channels ----------
-def live_channels(db: Session, tenant_id: int) -> list[TenantAlertChannel]:
+def live_channels(db: Session, tenant_id: int, types: tuple = ("webhook",)) -> list[TenantAlertChannel]:
     return list(db.scalars(select(TenantAlertChannel).where(
-        TenantAlertChannel.tenant_id == tenant_id, TenantAlertChannel.channel_type == "webhook",
+        TenantAlertChannel.tenant_id == tenant_id, TenantAlertChannel.channel_type.in_(types),
         TenantAlertChannel.deleted_at.is_(None)).order_by(TenantAlertChannel.id)))
+
+
+def email_package():
+    """The private package writes the alert e-mails. None without it or a valid license."""
+    return getattr(enterprise_adapter.load_saas(), "alert_email", None) if license_limits.is_licensed() else None
 
 
 def new_signing_secret() -> str:
@@ -92,7 +97,7 @@ def remove_channel(db: Session, channel: TenantAlertChannel, actor: str) -> None
 
 
 # ---------- queue ----------
-def _enqueue(db: Session, channel: TenantAlertChannel, event_type: str, key: str, data: dict) -> bool:
+def enqueue(db: Session, channel: TenantAlertChannel, event_type: str, key: str, data: dict) -> bool:
     dedup = hashlib.sha256(
         f"webhook-v1|{channel.tenant_id}|{channel.id}|{event_type}|{key}".encode()).hexdigest()
     if db.scalar(select(AlertOutbox.id).where(AlertOutbox.dedup_key == dedup)) is not None:
@@ -119,15 +124,17 @@ def emit(db: Session, *, tenant_id: int, event_type: str, key: str, data: dict) 
     if event_type not in EVENTS:
         raise ValueError(f"unknown event type: {event_type}")
     try:
-        return sum(_enqueue(db, channel, event_type, key, data) for channel in live_channels(db, tenant_id)
-                   if channel.enabled and event_type in (channel.config_json or {}).get("events", []))
+        return sum(enqueue(db, channel, event_type, key, data)
+                   for channel in live_channels(db, tenant_id, ("webhook", "email"))
+                   if channel.enabled and event_type in (channel.config_json or {}).get("events", [])
+                   and (channel.channel_type == "webhook" or email_package() is not None))
     except Exception as exc:  # an alert must never undo the detection itself
         LOG.error("event not queued type=%s error_type=%s", event_type, type(exc).__name__)
         return 0
 
 
 def enqueue_test(db: Session, channel: TenantAlertChannel) -> None:
-    _enqueue(db, channel, TEST_EVENT, pysecrets.token_hex(8),
+    enqueue(db, channel, TEST_EVENT, pysecrets.token_hex(8),
              {"message": "This is a test event from ThreatForge."})
 
 
@@ -136,6 +143,19 @@ def retry(row: AlertOutbox) -> None:
 
 
 # ---------- delivery ----------
+def finish(row: AlertOutbox, error: str | None, *, permanent: bool = False) -> None:
+    """Record the outcome of one attempt."""
+    now = utcnow()
+    row.error_code = error
+    if error is None:
+        row.status, row.delivered_at, row.next_attempt_at = "delivered", now, None
+    elif permanent or row.attempts > len(RETRY_MINUTES):
+        row.status, row.next_attempt_at = "dead_letter", None
+    else:
+        row.status = "failed"
+        row.next_attempt_at = now + timedelta(minutes=RETRY_MINUTES[row.attempts - 1])
+
+
 def claim(db: Session, *, limit: int = 20, now: datetime | None = None) -> list[int]:
     """Lease due events. An expired lease (crashed worker) is claimed again."""
     now = now or utcnow()
@@ -162,7 +182,7 @@ def deliver(db: Session, outbox_id: int) -> str:
     channel = db.get(TenantAlertChannel, row.alert_channel_id)
     if row.status != "sending" or channel is None or channel.deleted_at is not None:
         return row.status
-    event, attempts, refs, tenant_id = row.payload_json, row.attempts, channel.secret_refs or {}, row.tenant_id
+    event, refs, tenant_id = row.payload_json, channel.secret_refs or {}, row.tenant_id
     error, permanent = None, False
     try:
         url = vault.load(db, tenant_id=tenant_id, ref=refs.get("webhook_url", ""))
@@ -182,23 +202,15 @@ def deliver(db: Session, outbox_id: int) -> str:
     if row is None or row.status != "sending":  # deleted or cancelled meanwhile
         db.rollback()
         return "skipped"
-    now = utcnow()
-    row.error_code = error
-    if error is None:
-        row.status, row.delivered_at, row.next_attempt_at = "delivered", now, None
-    elif permanent or attempts > len(RETRY_MINUTES):
-        row.status, row.next_attempt_at = "dead_letter", None
-    else:
-        row.status = "failed"
-        row.next_attempt_at = now + timedelta(minutes=RETRY_MINUTES[attempts - 1])
+    finish(row, error, permanent=permanent)
     status = row.status
     db.commit()
     return status
 
 
 def purge(db: Session) -> int:
-    """Finished webhook deliveries are kept for 30 days."""
-    channels = select(TenantAlertChannel.id).where(TenantAlertChannel.channel_type == "webhook")
+    """Finished deliveries are kept for 30 days."""
+    channels = select(TenantAlertChannel.id).where(TenantAlertChannel.channel_type.in_(("webhook", "email")))
     done = db.execute(delete(AlertOutbox).where(
         AlertOutbox.status.in_(("delivered", "dead_letter")), AlertOutbox.updated_at < utcnow() - KEEP,
         AlertOutbox.alert_channel_id.in_(channels)).execution_options(synchronize_session=False))

@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import features
+from app import features, saas, tenant_guard
 from app.collection import (
     healthcheck,
     ingest,
@@ -352,28 +352,28 @@ def run_connection_once(
 
 
 def run_all_once(db: Session) -> list[WorkerOutcome]:
-    rows = list(
-        db.scalars(
-            select(CollectionConnection).join(Tenant, Tenant.id == CollectionConnection.tenant_id).where(
-                Tenant.status == "active",
-                CollectionConnection.enabled.is_(True),
-                CollectionConnection.status == "active",
-                CollectionConnection.deleted_at.is_(None),
-            ).order_by(CollectionConnection.id)
-        )
-    )
+    rows = db.execute(
+        select(CollectionConnection.tenant_id, CollectionConnection.id)
+        .join(Tenant, Tenant.id == CollectionConnection.tenant_id)
+        .where(
+            Tenant.status == "active",
+            CollectionConnection.enabled.is_(True),
+            CollectionConnection.status == "active",
+            CollectionConnection.deleted_at.is_(None),
+        ).order_by(CollectionConnection.id)
+    ).all()
     outcomes: list[WorkerOutcome] = []
-    for row in rows:
-        outcomes.append(
-            run_connection_once(
-                db, tenant_id=row.tenant_id, connection_id=row.id
+    for tenant_id, connection_id in rows:
+        with tenant_guard.only(db, tenant_id):
+            outcomes.append(
+                run_connection_once(db, tenant_id=tenant_id, connection_id=connection_id)
             )
-        )
     return outcomes
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO)
+    saas.separate_customers()
     runtime.bootstrap_enterprise_extensions(replace=True)
     if not features.is_enabled(features.Feature.COLLECTION_TELEGRAM):
         LOG.error("collection.telegram is not licensed; worker will not start")

@@ -26,6 +26,7 @@ from typing import Any
 
 
 ENTERPRISE_INTEGRATION_MODULE = "threatforge_enterprise.integration"
+ENTERPRISE_SAAS_MODULE = "threatforge_enterprise.saas"
 
 
 class EnterpriseUnavailableError(RuntimeError):
@@ -56,6 +57,14 @@ class EnterpriseAdapterStatus:
 def _load_enterprise_integration():
     try:
         return import_module(ENTERPRISE_INTEGRATION_MODULE)
+    except ModuleNotFoundError:
+        return None
+
+
+def load_saas():
+    """What serves several customers: startup rules, database barrier and e-mail alerts, or None."""
+    try:
+        return import_module(ENTERPRISE_SAAS_MODULE)
     except ModuleNotFoundError:
         return None
 

@@ -120,8 +120,10 @@ def test_community_serves_one_organization(licensed, operator, monkeypatch):
 
 
 def test_only_enterprise_can_turn_on_the_saas_mode(licensed, monkeypatch):
-    from app import config, saas
-    needs = lambda: any("Enterprise license" in p for p in saas.problems())  # noqa: E731
+    from app import config, enterprise_adapter, saas
+    ready = type("P", (), {"problems": staticmethod(lambda settings: [])})
+    monkeypatch.setattr(enterprise_adapter, "load_saas", lambda: ready)
+    needs = lambda: any("ThreatForge Enterprise" in p for p in saas.problems())  # noqa: E731
     assert needs()
     licensed.set_limits()
     assert not needs()

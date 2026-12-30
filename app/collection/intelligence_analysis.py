@@ -26,7 +26,7 @@ from typing import Any, Iterable
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, features
+from app import audit, features, tenant_guard
 from app.collection import analysis, registry
 from app.models import (
     Brand,
@@ -978,6 +978,28 @@ def analyze_event(
         )
 
 
+def _analyze_next(
+    db: Session, *, tenant_id: int, policy: AnalysisPolicy, worker_name: str
+) -> tuple[AnalysisOutcome | None, bool]:
+    """The next event of one customer, and whether it counts as progress."""
+    event = analysis.acquire_next(db, tenant_id=tenant_id, worker=worker_name)
+    if event is None:
+        return None, False
+    source = db.get(CollectionSource, event.source_id)
+    if source is None or source.tenant_id != event.tenant_id:
+        event_id = event.id
+        db.rollback()
+        return AnalysisOutcome(event_id, "failed", error_code="source_unavailable"), False
+    return analyze_event(
+        db,
+        event=event,
+        source=source,
+        policy=policy,
+        worker_name=worker_name,
+        already_acquired=True,
+    ), True
+
+
 def run_analysis_once(
     db: Session,
     *,
@@ -1008,36 +1030,14 @@ def run_analysis_once(
         for tenant_id in tenant_ids:
             if remaining <= 0:
                 break
-            event = analysis.acquire_next(
-                db,
-                tenant_id=int(tenant_id),
-                worker=worker_name,
-            )
-            if event is None:
-                continue
-            source = db.get(CollectionSource, event.source_id)
-            if source is None or source.tenant_id != event.tenant_id:
-                db.rollback()
-                outcomes.append(
-                    AnalysisOutcome(
-                        event.id,
-                        "failed",
-                        error_code="source_unavailable",
-                    )
-                )
-                continue
-            outcomes.append(
-                analyze_event(
-                    db,
-                    event=event,
-                    source=source,
-                    policy=policy,
-                    worker_name=worker_name,
-                    already_acquired=True,
-                )
-            )
-            remaining -= 1
-            progressed = True
+            with tenant_guard.only(db, int(tenant_id)):
+                outcome, advanced = _analyze_next(
+                    db, tenant_id=int(tenant_id), policy=policy, worker_name=worker_name)
+            if outcome is not None:
+                outcomes.append(outcome)
+            if advanced:
+                remaining -= 1
+                progressed = True
         if not progressed:
             break
     return outcomes

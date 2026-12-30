@@ -35,39 +35,111 @@ def _connect(client, **secret):
 
 
 # ---------- startup ----------
-def test_startup_lists_everything_that_is_unsafe(fresh_app, monkeypatch, vault_key):
-    from app import config, license_limits, saas
-    saas.check_at_startup()  # off: nothing is required
-    monkeypatch.setattr(config, "SAAS_MODE", True)
-    monkeypatch.setattr(config, "DATABASE_URL", "sqlite:///x.db")
-    monkeypatch.setattr(config, "API_KEY", "short-key")
-    monkeypatch.setenv("JWT_SECRET", "short-secret")
-    monkeypatch.setenv("THREATFORGE_VAULT_KEY_FILE", "")
-    monkeypatch.setenv("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS", "10.0.0.0/8")
-    monkeypatch.setenv("THREATFORGE_WEBHOOK_ALLOWED_NETWORKS", "10.0.0.0/8")
-    with pytest.raises(RuntimeError) as error:
-        saas.check_at_startup()
-    message = str(error.value)
-    for name in ("Enterprise license", "DATABASE_URL", "COOKIE_SECURE", "APP_BASE_URL", "JWT_SECRET", "API_KEY must have",
-                 "THREATFORGE_VAULT_KEY_FILE", "REQUIRE_MFA", "TRUSTED_PROXY_HOPS", "SMTP_HOST",
-                 "INTEGRATION_ALLOWED_NETWORKS", "WEBHOOK_ALLOWED_NETWORKS"):
-        assert name in message
-    assert "short-" not in message and "10.0.0.0" not in message
+class Package:
+    """Stands in for the private package."""
 
-    monkeypatch.setattr(config, "DATABASE_URL", "postgresql+psycopg2://u:p@db/x")
-    monkeypatch.setattr(config, "COOKIE_SECURE", True)
-    monkeypatch.setattr(config, "APP_BASE_URL", "https://cti.example")
+    def __init__(self):
+        self.settings, self.found, self.installed = None, [], 0
+
+    def problems(self, settings):
+        self.settings = settings
+        return self.found
+
+    def barrier(self):
+        return self
+
+    def install(self, query, tables):
+        self.installed += 1
+        assert query("SELECT :x", {"x": 7})[0][0] == 7 and "tenant_id" in tables["brands"]
+        return len(tables)
+
+    def session(self, tenant_id):
+        return "SELECT :tenant", {"tenant": tenant_id}
+
+
+@pytest.fixture()
+def package(monkeypatch, fresh_app):
+    from app import config, enterprise_adapter, license_limits, tenant_guard
+    made = Package()
+    monkeypatch.setattr(tenant_guard, "_barrier", None)
+    monkeypatch.setattr(enterprise_adapter, "load_saas", lambda: made)
     monkeypatch.setattr(license_limits, "can_serve_several_organizations", lambda: True)
-    monkeypatch.setattr(config, "API_KEY", "a" * 32)
-    monkeypatch.setattr(config, "REQUIRE_MFA", True)
-    monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 1)
+    monkeypatch.setattr(config, "SAAS_MODE", True)
+    return made
+
+
+def test_community_alone_cannot_turn_on_the_saas_mode(fresh_app, monkeypatch):
+    from app import config, enterprise_adapter, license_limits, saas
+    saas.check_at_startup()  # off: nothing is required
+    saas.separate_customers()
+    monkeypatch.setattr(config, "SAAS_MODE", True)
+    for package, licensed in ((None, False), (None, True), (Package(), False)):
+        monkeypatch.setattr(enterprise_adapter, "load_saas", lambda p=package: p)
+        monkeypatch.setattr(license_limits, "can_serve_several_organizations", lambda x=licensed: x)
+        for start in (saas.check_at_startup, saas.separate_customers):
+            with pytest.raises(RuntimeError, match="needs ThreatForge Enterprise"):
+                start()
+
+
+def test_the_package_receives_the_settings_and_decides(package, monkeypatch, vault_key):
+    from app import config, saas
+    monkeypatch.setenv("THREATFORGE_WEBHOOK_ALLOWED_NETWORKS", "10.0.0.0/8")
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql+psycopg2://u:p@db/x")
     monkeypatch.setattr(config, "SMTP_HOST", "mail.example")
     monkeypatch.setattr(config, "SMTP_FROM", "noreply@example.com")
-    monkeypatch.setenv("JWT_SECRET", "j" * 32)
-    monkeypatch.setenv("THREATFORGE_VAULT_KEY_FILE", str(vault_key))
-    monkeypatch.delenv("THREATFORGE_INTEGRATION_ALLOWED_NETWORKS")
-    monkeypatch.delenv("THREATFORGE_WEBHOOK_ALLOWED_NETWORKS")
-    assert saas.problems() == []
+    saas.check_at_startup()
+    got = package.settings
+    assert (got["postgresql"], got["mail"], got["vault"]) == (True, True, True)
+    assert got["open_networks"] == ["THREATFORGE_WEBHOOK_ALLOWED_NETWORKS"]
+    assert "10.0.0.0" not in repr(got) and "u:p" not in repr(got)
+    package.found = ["COOKIE_SECURE must be true"]
+    with pytest.raises(RuntimeError, match="COOKIE_SECURE"):
+        saas.check_at_startup()
+
+
+def test_sessions_belong_to_one_customer(package):
+    from sqlalchemy import select, text
+    from app import saas, tenant_guard as guard
+    from app.database import SessionLocal, engine
+    from app.models import Tenant
+    saas.separate_customers(engine)
+    saas.separate_customers()  # a worker: the application already prepared the database
+    assert package.installed == 1
+    asked = []
+    session = package.session
+    package.session = lambda tenant: asked.append(tenant) or session(tenant)
+
+    def begin(db):
+        asked.clear()
+        db.execute(text("SELECT 1"))
+        return list(asked)
+
+    with SessionLocal() as db:
+        db.add(Tenant(name="A", slug="a"))
+        db.commit()
+        assert begin(db) == []
+        guard.enter(db, 7)
+        with pytest.raises(RuntimeError):
+            guard.enter(db, 8)
+        db.commit()
+        assert begin(db) == [7]   # each transaction starts restricted
+        asked.clear()
+        with guard.platform(db):
+            assert asked == [None]
+        assert asked == [None, 7]
+    with SessionLocal() as db:
+        with guard.only(db, 7):
+            db.commit()
+            assert begin(db) == [7]
+        assert begin(db) == []
+        with pytest.raises(ZeroDivisionError), guard.only(db, 8):
+            1 / 0
+        assert begin(db) == []
+    own = guard.sessions_of(SessionLocal, select(Tenant.id).where(Tenant.name == "A"))
+    gone = guard.sessions_of(SessionLocal, select(Tenant.id).where(Tenant.name == "B"))
+    for factory, tenant in ((own, 1), (gone, 0)):
+        with factory() as db:
+            assert begin(db) == [tenant]
 
 
 def test_first_operator_is_not_created_by_a_visitor(fresh_app, monkeypatch):
@@ -83,9 +155,19 @@ def test_the_services_that_apply_the_rules_receive_the_mode():
     line = "THREATFORGE_SAAS_MODE: ${THREATFORGE_SAAS_MODE:-false}"
     assert line in (root / "docker-compose.yml").read_text().split("webhook-worker:")[0]
     text = (root / "docker-compose.enterprise.yml").read_text()
-    collector = text.split("\n  collector:")[1].split("\n  takedown-worker:")[0]
-    assert line in collector and "threatforge-vault.key:ro" in collector
-    assert line in text.split("\n  brand-worker:")[1]
+    services = {name: text.split(f"\n  {name}:")[1].split("restart:")[0].split("\n  collector:")[0]
+                for name in ("webhook-worker", "collector", "takedown-worker", "integration-worker", "brand-worker")}
+    for name, service in services.items():
+        assert line in service and "threatforge-license.json:ro" in service, name
+    assert "threatforge-vault.key:ro" in services["collector"]
+
+
+def test_the_containers_receive_the_public_address():
+    """Without it, the links of invitations and password recovery point to localhost."""
+    root = Path(__file__).resolve().parents[1]
+    line = "APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}"
+    assert line in (root / "docker-compose.yml").read_text().split("webhook-worker:")[0]
+    assert line in (root / "docker-compose.enterprise.yml").read_text().split("webhook-worker:")[1].split("collector:")[0]
 
 
 # ---------- alerts ----------

@@ -44,7 +44,8 @@ os.environ.setdefault("JWT_SECRET", "ci-jwt-secret-change-me")
 
 # Optional: run the same tests on PostgreSQL. Everything in this database is deleted.
 _POSTGRES = os.environ.get("TEST_DATABASE_URL", "")
-# Optional, with PostgreSQL: run them behind the barrier of the SaaS mode (app/tenant_guard.py).
+# Optional, with PostgreSQL and the Enterprise package in PYTHONPATH: run them with the customers
+# separated by the database, as in the SaaS mode.
 _GUARD = bool(_POSTGRES) and os.environ.get("TEST_TENANT_GUARD") == "1"
 
 
@@ -108,10 +109,10 @@ def fresh_app(monkeypatch, tmp_path):
     from app import integrations
 
     if _GUARD:
-        from app import tenant_guard
+        from app import enterprise_adapter, tenant_guard
         from app.database import engine
-        tenant_guard.install(engine)
-        tenant_guard.ENABLED = True
+        monkeypatch.setattr(tenant_guard, "_barrier", None)  # removed after the test
+        tenant_guard.use(enterprise_adapter.load_saas().barrier(), engine)
 
     # Most tests need several organizations to prove the isolation. The real limit is
     # tested in test_license_limits.py.

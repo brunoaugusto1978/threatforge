@@ -1,14 +1,17 @@
-"""Delivers queued webhook events: ``python -m app.alerting.worker``."""
+"""Delivers queued webhook events and alert e-mails: ``python -m app.alerting.worker``."""
 from __future__ import annotations
 
 import logging
 import os
 import time
 
-from app import vault
-from app.alerting import service
+from sqlalchemy import select
+
+from app import saas, tenant_guard, vault
+from app.alerting import email_alerts, service
 from app.collection import healthcheck
 from app.integrations import passwords
+from app.models import AlertOutbox, TenantAlertChannel
 
 LOG = logging.getLogger("threatforge.webhooks.worker")
 PURGE_EVERY = 6 * 3600
@@ -17,12 +20,21 @@ PURGE_EVERY = 6 * 3600
 def run_once(session_factory) -> dict:
     result: dict = {}
     with session_factory() as db:
-        ids = service.claim(db)
+        ids = service.claim(db) if vault.is_ready() else []  # e-mail does not need the vault
+        channels = email_alerts.due(db)
     for outbox_id in ids:
         healthcheck.touch_heartbeat()
-        with session_factory() as db:
+        own = tenant_guard.sessions_of(session_factory, select(AlertOutbox.tenant_id).where(AlertOutbox.id == outbox_id))
+        with own() as db:
             status = service.deliver(db, outbox_id)
         result[status] = result.get(status, 0) + 1
+    for channel_id in channels:
+        healthcheck.touch_heartbeat()
+        own = tenant_guard.sessions_of(session_factory, select(TenantAlertChannel.tenant_id).where(
+            TenantAlertChannel.id == channel_id))
+        with own() as db:
+            status = email_alerts.deliver(db, channel_id)
+        result[f"email_{status}"] = result.get(f"email_{status}", 0) + 1
     return result
 
 
@@ -30,6 +42,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     from app.database import SessionLocal
 
+    saas.separate_customers()
     interval = max(2, min(int(os.getenv("THREATFORGE_WEBHOOK_POLL_INTERVAL", "5")), 60))
     ready, last_purge = None, 0.0
     while True:
@@ -39,10 +52,9 @@ def main() -> int:
             ready = now_ready
             LOG.info("vault ready, delivering events" if ready else "vault not configured, webhooks are idle")
         try:
-            if ready:
-                result = run_once(SessionLocal)
-                if result:
-                    LOG.info("webhook cycle %s", result)
+            result = run_once(SessionLocal)
+            if result:
+                LOG.info("delivery cycle %s", result)
             if time.monotonic() - last_purge > PURGE_EVERY or last_purge == 0.0:
                 with SessionLocal() as db:
                     service.purge(db)

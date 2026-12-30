@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import config, enterprise_adapter, features, integrations, mfa, password_ref, saas, tenant_guard
+from app import config, enterprise_adapter, features, integrations, mfa, password_ref, saas
 from app.auth import current_tenant_id, get_principal, require_viewer
 from app.bootstrap import ensure_operator
 from app.database import SessionLocal, engine, get_db
@@ -32,6 +32,7 @@ from app.routers import (
     phishing_routes,
     reports,
     tenants_routes,
+    email_alert_routes,
     webhook_routes,
 )
 
@@ -61,8 +62,7 @@ async def _enterprise_feature_required(request: _Request, exc: features.Enterpri
 
 saas.check_at_startup()
 create_schema(engine)
-if config.SAAS_MODE:
-    tenant_guard.install(engine)
+saas.separate_customers(engine)
 password_ref.prepare_at_startup(SessionLocal)
 mfa.prepare_at_startup(SessionLocal)
 collection_runtime.bootstrap_enterprise_extensions(replace=True)
@@ -110,6 +110,7 @@ app.include_router(cases_routes.router)
 app.include_router(cases_routes.finding_router)
 app.include_router(integrations_routes.router)
 app.include_router(webhook_routes.router)
+app.include_router(email_alert_routes.router)
 app.include_router(collection_routes.router)
 app.include_router(exposure_routes.router)
 app.include_router(timeline_routes.router)

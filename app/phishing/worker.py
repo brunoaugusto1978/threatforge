@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app import audit, enterprise_adapter, features
+from app import audit, enterprise_adapter, features, saas, tenant_guard
 from app.collection import healthcheck
 from app.collection.registry import _Registry
 from app.models import TakedownRequest, Tenant, utcnow
@@ -44,43 +44,50 @@ def _state(row: TakedownRequest) -> dict:
 
 def run_once(db: Session, planner, *, limit: int = 25) -> int:
     now = utcnow()
-    ids = list(db.scalars(
-        select(TakedownRequest.id).join(Tenant, Tenant.id == TakedownRequest.tenant_id).where(
+    due = db.execute(
+        select(TakedownRequest.id, TakedownRequest.tenant_id).join(Tenant, Tenant.id == TakedownRequest.tenant_id).where(
             Tenant.status == "active",
             TakedownRequest.status.in_(("notified", "removed", "reappeared")),
             or_(TakedownRequest.next_check_at.is_(None), TakedownRequest.next_check_at <= now),
-        ).order_by(TakedownRequest.next_check_at, TakedownRequest.id).limit(limit)))
+        ).order_by(TakedownRequest.next_check_at, TakedownRequest.id).limit(limit)).all()
     done = 0
-    for takedown_id in ids:
+    for takedown_id, tenant_id in due:
         healthcheck.touch_heartbeat()
-        try:
-            row = db.get(TakedownRequest, takedown_id)
-            result = service.recheck(db, row, actor=ACTOR)
-            plan = dict(planner.plan(_state(row), utcnow()) or {})
-            row.next_check_at = None if row.status in takedown.TERMINAL else (
-                plan.get("next_check_at") or utcnow() + FALLBACK_DELAY)
-            if plan.get("renotify"):
-                service.add_history(row, "renotify_suggested", ACTOR, reason=str(plan.get("reason", ""))[:200])
-            db.commit()
-            if result["changed"]:
-                audit.record(db, actor=ACTOR, actor_role="service", tenant_id=row.tenant_id,
-                             action="takedown.status_changed", target_type="takedown",
-                             target_id=row.id, detail={"from": result["previous_status"], "to": row.status})
-            done += 1
-        except Exception as exc:  # one bad row must not stop the others
-            db.rollback()
-            LOG.error("takedown check failed id=%s error_type=%s", takedown_id, type(exc).__name__)
-            row = db.get(TakedownRequest, takedown_id)
-            if row is not None:
-                row.next_check_at = utcnow() + FALLBACK_DELAY
-                db.commit()
+        with tenant_guard.only(db, tenant_id):
+            done += _check(db, planner, takedown_id)
     return done
+
+
+def _check(db: Session, planner, takedown_id: int) -> bool:
+    try:
+        row = db.get(TakedownRequest, takedown_id)
+        result = service.recheck(db, row, actor=ACTOR)
+        plan = dict(planner.plan(_state(row), utcnow()) or {})
+        row.next_check_at = None if row.status in takedown.TERMINAL else (
+            plan.get("next_check_at") or utcnow() + FALLBACK_DELAY)
+        if plan.get("renotify"):
+            service.add_history(row, "renotify_suggested", ACTOR, reason=str(plan.get("reason", ""))[:200])
+        db.commit()
+        if result["changed"]:
+            audit.record(db, actor=ACTOR, actor_role="service", tenant_id=row.tenant_id,
+                         action="takedown.status_changed", target_type="takedown",
+                         target_id=row.id, detail={"from": result["previous_status"], "to": row.status})
+        return True
+    except Exception as exc:  # one bad row must not stop the others
+        db.rollback()
+        LOG.error("takedown check failed id=%s error_type=%s", takedown_id, type(exc).__name__)
+        row = db.get(TakedownRequest, takedown_id)
+        if row is not None:
+            row.next_check_at = utcnow() + FALLBACK_DELAY
+            db.commit()
+        return False
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO)
     from app.database import SessionLocal
 
+    saas.separate_customers()
     enterprise_adapter.register_takedown_extensions(planners)
     if not features.is_enabled(features.Feature.TAKEDOWN_AUTOMATION):
         LOG.error("takedown.automation is not licensed; worker will not start")
