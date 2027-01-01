@@ -10,16 +10,22 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+### Planned
+
+- Automated dark/deep-web feeds.
+- Breach enrichment by domain.
+- Additional Enterprise operational and reporting capabilities tracked in
+  [`ROADMAP.md`](ROADMAP.md).
+
+## [0.21.0] — 2027-01-01 — Domains and Subdomains
+
 ### Added
 
 - The domains of a customer are registered together with it, and appear in the list of tenants and
   in **Organization** ([`docs/DOMAINS.md`](docs/DOMAINS.md)).
-- With Enterprise, the contracted domains and prices of each customer, and a monthly billing report
-  with the extra domains and a CSV file. Nothing is blocked above the contract. Migration
-  `20270102_01_contract`.
-
+- With Enterprise, a monthly billing report of each customer. Migration `20270102_01_contract`.
 - The monitoring follows the real subdomains of each brand and alerts when a new one appears or one
-  is abandoned ([`docs/BRAND_MONITORING.md`](docs/BRAND_MONITORING.md)). They are never charged.
+  is abandoned ([`docs/BRAND_MONITORING.md`](docs/BRAND_MONITORING.md)).
 - The list of domain endings is updated once a week, without a new version. Migration
   `20270103_01_suffix`.
 
@@ -28,13 +34,7 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - The name of a brand is found correctly when only a subdomain with a less common ending is
   registered: `shop.brand.com.mx` searched for `shop`, and now searches for `brand`.
 - In SaaS mode, a customer no longer sees the license of the installation.
-
-### Planned
-
-- Automated dark/deep-web feeds.
-- Breach enrichment by domain.
-- Additional Enterprise operational and reporting capabilities tracked in
-  [`ROADMAP.md`](ROADMAP.md).
+- The guide of the SaaS mode moved to the Enterprise package.
 
 ## [0.20.0] — 2026-12-30 — Account Security
 

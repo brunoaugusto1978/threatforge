@@ -175,7 +175,7 @@ def billing_csv(request: Request, month: str | None = _MONTH, decimal: str = Que
     audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=None,
                  operator_user_id=principal.user_id, action="billing.export", target_type="billing",
                  target_id=data["month"], request=request)
-    return Response(contracts.report_csv(data, comma=decimal == "comma"), media_type="text/csv; charset=utf-8",
+    return Response(contracts.spreadsheet(data, comma=decimal == "comma"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="threatforge-billing-{data["month"]}.csv"'})
 
 

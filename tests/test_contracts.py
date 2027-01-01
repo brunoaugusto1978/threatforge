@@ -1,9 +1,7 @@
 """Domains of each customer: registered with it, counted, and charged each month."""
 from __future__ import annotations
 
-import csv
 import importlib.util
-import io
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,15 +26,6 @@ class Rules:
         return max(0, used - contracted) if contracted else 0
 
     @staticmethod
-    def bill(used, contracted, price, extra):
-        above = Rules.extra(used, contracted)
-        if not contracted or price is None:
-            return {"extra": above, "contracted_cents": None, "extra_total_cents": None, "total_cents": None}
-        more = above * (price if extra is None else extra)
-        return {"extra": above, "contracted_cents": contracted * price, "extra_total_cents": more,
-                "total_cents": contracted * price + more}
-
-    @staticmethod
     def month(now):
         return now.strftime("%Y-%m")
 
@@ -45,13 +34,25 @@ class Rules:
         return previous is None or current > previous
 
 
+class Billing:
+    """Returns what it receives, so the tests see what the host sends."""
+
+    @staticmethod
+    def report(month, *, current, measured, rows):
+        return {"month": month, "current": current, "months": sorted(measured), "customers": rows}
+
+    @staticmethod
+    def spreadsheet(data, *, comma):
+        return f"{data['month']}{';' if comma else ','}" + "|".join(c["name"] for c in data["customers"])
+
+
 @pytest.fixture()
 def lab(tenant_admin_client, monkeypatch):
     """``op`` is the operator and ``create`` registers a customer with its administrator signed in."""
     from fastapi.testclient import TestClient
     from app import config, enterprise_adapter
     from app.main import app
-    box = SimpleNamespace(valid=True, package=SimpleNamespace(contract=Rules), op=TestClient(app))
+    box = SimpleNamespace(valid=True, package=SimpleNamespace(contract=Rules, billing=Billing), op=TestClient(app))
     monkeypatch.setattr(config, "EDITION", "enterprise")
     monkeypatch.setattr(enterprise_adapter, "get_enterprise_status", lambda: {
         "available": True, "valid": box.valid, "reason": None, "limits": {}, "features": ["feeds.realtime"]})
@@ -179,8 +180,7 @@ def test_month_keeps_the_most_domains_and_its_own_contract(lab, measure):
     put = lambda **terms: lab.op.put(f"/tenants/{a.id}/contract", json=terms).status_code  # noqa: E731
     assert put(domains=1, price_cents=1000, extra_cents=1500) == 200
     row = _row(lab.op, "2027-01", "Aurora")
-    assert (row["domains"], row["extra"], row["contracted_cents"], row["extra_total_cents"], row["total_cents"]) == (
-        2, 1, 1000, 1500, 2500)
+    assert (row["domains"], row["contracted"], row["price_cents"], row["extra_cents"]) == (2, 1, 1000, 1500)
     brand = next(b for b in a.get("/brands").json() if b["name"] == "loja-aurora.example")
     a.post(f"/brands/{brand['id']}/archive")
     measure(1)
@@ -190,45 +190,31 @@ def test_month_keeps_the_most_domains_and_its_own_contract(lab, measure):
     measure(2)
     assert put(domains=3, price_cents=2000) == 200
     january, february = _row(lab.op, "2027-01", "Aurora"), _row(lab.op, "2027-02", "Aurora")
-    assert january["total_cents"] == 2500 and january["contracted"] == 1  # the past does not change
-    assert (february["domains"], february["extra"], february["total_cents"]) == (1, 0, 6000)
+    assert (january["contracted"], january["price_cents"]) == (1, 1000)  # the past does not change
+    assert (february["domains"], february["contracted"], february["price_cents"]) == (1, 3, 2000)
     assert [m["month"] for m in lab.op.get(f"/tenants/{a.id}/domains").json()["months"]] == ["2027-02", "2027-01"]
 
     lab.op.patch(f"/tenants/{a.id}", params={"status": "suspended"})
     measure(3)
     assert _row(lab.op, "2027-03", "Aurora") is None and _row(lab.op, "2027-02", "Aurora")["status"] == "suspended"
     report = lab.op.get("/billing").json()
-    assert report["month"] == "2027-03" and report["closed"] is False
-    assert lab.op.get("/billing?month=2027-01").json()["closed"] is True
+    assert report["month"] == report["current"] == "2027-03" and report["months"] == ["2027-01", "2027-02", "2027-03"]
     lab.package = None
     assert measure(4) == 0 and lab.op.get("/billing").status_code == 402
 
 
-def test_billing_report_and_spreadsheet(lab, measure):
+def test_who_reads_the_billing_report(lab, measure):
     measure(1)
-    a = lab.create("=Aurora;1", ["aurora.example", "other.example"])
-    b = lab.create("Boreal", ["boreal.example"])
-    lab.op.put(f"/tenants/{a.id}/contract", json={"domains": 1, "price_cents": 4990})
-    lab.op.put(f"/tenants/{b.id}/contract", json={"domains": 2, "price_cents": 1005, "currency": "USD"})
-    lab.create("Calda", ["calda.example"])
-    report = lab.op.get("/billing").json()
-    assert report["totals"] == {"BRL": 9980, "USD": 2010}
-    assert _row(lab.op, "2027-01", "Calda")["total_cents"] is None and report["without_price"] >= 1
+    a = lab.create("Aurora", ["aurora.example", "other.example"])
+    sheet = lab.op.get("/billing.csv?month=2027-01&decimal=comma")
+    assert sheet.status_code == 200 and sheet.text.startswith("2027-01;") and "Aurora" in sheet.text
+    assert "threatforge-billing-2027-01.csv" in sheet.headers["content-disposition"]
+    assert lab.op.get("/billing.csv?month=2027-01").text.startswith("2027-01,")
     assert a.get("/billing").status_code == 403 and a.get("/billing.csv").status_code == 403
     for wrong in ("2027-13", "x", "2027-1"):
         assert lab.op.get(f"/billing?month={wrong}").status_code == 422
-
-    def sheet(decimal, delimiter):
-        r = lab.op.get(f"/billing.csv?month=2027-01&decimal={decimal}")
-        assert r.status_code == 200 and "threatforge-billing-2027-01.csv" in r.headers["content-disposition"]
-        lines = csv.DictReader(io.StringIO(r.content.decode("utf-8-sig")), delimiter=delimiter)
-        return {line["customer"]: line for line in lines}
-
-    comma, point = sheet("comma", ";"), sheet("point", ",")
-    first = comma["'=Aurora;1"]  # never a formula
-    assert (first["extra_domains"], first["price_per_extra_domain"], first["total"]) == ("1", "49,90", "99,80")
-    assert first["domains"] == "aurora.example other.example" and first["closed"] == "no"
-    assert point["Boreal"]["total"] == "20.10" and point["Calda"]["total"] == ""
+    lab.package = None
+    assert lab.op.get("/billing.csv").status_code == 402
 
 
 def test_in_saas_mode_the_license_is_not_shown_to_the_customer(lab, monkeypatch):
