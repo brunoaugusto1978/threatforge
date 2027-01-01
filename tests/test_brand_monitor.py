@@ -50,13 +50,14 @@ def lab(tenant_admin_client, monkeypatch):
     from contextlib import nullcontext
 
     from app import alerts, features
-    from app.brand import discovery, worker
+    from app.brand import discovery, subdomains, worker
     from app.database import SessionLocal
 
     net = Network()
     monkeypatch.setattr(discovery, "client", lambda: nullcontext())
     monkeypatch.setattr(discovery, "discover", net.discover)
     monkeypatch.setattr(discovery, "inspect", net.inspect)
+    monkeypatch.setattr(subdomains, "CERTIFICATE_PAUSE", 0)
     monkeypatch.setattr(features, "entitlements", lambda: {features.Feature.FEEDS_REALTIME})
     net.alerts = []
     monkeypatch.setattr(alerts, "send_finding_alert",
@@ -102,6 +103,7 @@ def test_new_names_alert_once_and_quiet_ones_do_not(lab):
     assert lab.again() == {lab.brand: "done"} and lab.alerts == [] and lab.inspected == []
     state = lab.view()
     assert state["error_code"] is None and state["late"] is False and state["running"] is False
+    assert state["result"]["subdomain_search"] == "no_valid_answer"  # reported, and the scan stays valid
     assert state["result"]["checked"] == 1700 and state["result"]["certificates"] == "no_valid_answer"
 
 

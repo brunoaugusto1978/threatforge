@@ -71,6 +71,7 @@ services:
       THREATFORGE_WEBHOOK_ALLOWED_NETWORKS: ${THREATFORGE_WEBHOOK_ALLOWED_NETWORKS:-}
       THREATFORGE_WEBHOOK_CA_FILE: ${THREATFORGE_WEBHOOK_CA_HOST_FILE:+/run/secrets/threatforge-webhook-ca.pem}
       THREATFORGE_COLLECTION_HEARTBEAT_FILE: /tmp/threatforge-webhook-heartbeat
+      THREATFORGE_PUBLIC_SUFFIX_UPDATES: ${THREATFORGE_PUBLIC_SUFFIX_UPDATES:-true}
     volumes:
       - ${THREATFORGE_VAULT_KEY_HOST_FILE:-/dev/null}:/run/secrets/threatforge-vault.key:ro
       - ${THREATFORGE_WEBHOOK_CA_HOST_FILE:-/dev/null}:/run/secrets/threatforge-webhook-ca.pem:ro

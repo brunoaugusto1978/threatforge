@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import alerts, evidence_store
-from app.brand import discovery, pages
+from app.brand import discovery, pages, suffix_updates
 from app.brand.scoring import score_finding
 from app.brand.typosquat import brand_label
 from app.connectors.urlhaus import UrlhausConnector
@@ -93,6 +93,7 @@ def scan_brand(brand: Brand, db: Session, deep: bool = True, *, recheck_after=la
     ``reopen_after``, the pages of domains with a risk signal are opened. Raises
     ``discovery.SourceError`` when DNS cannot be trusted; nothing is saved then.
     """
+    suffix_updates.use_latest(db)
     brand_id, tenant_id, configured = brand.id, brand.tenant_id, brand.official_domains
     own = brand.domain_list()
     if not own:

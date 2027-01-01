@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app import contracts, saas, tenant_guard, vault
 from app.alerting import email_alerts, service
+from app.brand import suffix_updates
 from app.collection import healthcheck
 from app.integrations import passwords
 from app.models import AlertOutbox, TenantAlertChannel
@@ -56,6 +57,7 @@ def main() -> int:
             if result:
                 LOG.info("delivery cycle %s", result)
             if time.monotonic() - last_purge > PURGE_EVERY or last_purge == 0.0:
+                suffix_updates.update(SessionLocal)
                 with SessionLocal() as db:
                     service.purge(db)
                     passwords.purge(db)

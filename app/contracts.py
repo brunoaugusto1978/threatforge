@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import enterprise_adapter, license_limits
+from app.brand import suffix_updates
 from app.brand.public_suffix import registered_domain
 from app.models import Brand, Tenant, TenantContract, TenantUsage, utcnow
 
@@ -38,6 +39,7 @@ def unique(domains: Iterable[str]) -> set[str]:
 
 
 def domains_of(db: Session, tenant_ids: Iterable[int]) -> dict[int, set[str]]:
+    suffix_updates.use_latest(db)
     ids = list(tenant_ids)
     out: dict[int, set[str]] = {tenant_id: set() for tenant_id in ids}
     for brand in db.scalars(select(Brand).where(Brand.tenant_id.in_(ids), Brand.status != "archived")):

@@ -17,6 +17,8 @@ APP_VERSION: str = "0.20.0"
 SAAS_MODE: bool = os.environ.get("THREATFORGE_SAAS_MODE", "false").strip().lower() == "true"
 # Everyone who signs in with a password must also use an authenticator app.
 REQUIRE_MFA: bool = (os.environ.get("THREATFORGE_REQUIRE_MFA", "").strip().lower() or str(SAAS_MODE).lower()) == "true"
+# download the public list of domain endings once a week; nothing is sent
+PUBLIC_SUFFIX_UPDATES: bool = os.environ.get("THREATFORGE_PUBLIC_SUFFIX_UPDATES", "true").strip().lower() != "false"
 
 # --- Auth / sessão ---
 # Segredo para assinar JWT. Se vazio, cai no API_KEY (defina um próprio em prod).

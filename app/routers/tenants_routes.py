@@ -19,7 +19,7 @@ from app.auth import (
     require_operator,
     require_platform_admin,
 )
-from app.brand import monitor
+from app.brand import monitor, suffix_updates
 from app.brand.typosquat import brand_label
 from app.database import get_db
 from app.models import (
@@ -80,6 +80,7 @@ def _clean_contract(*terms) -> dict:
 
 def _check_new_domains(db: Session, payload: TenantCreate) -> None:
     """One organization is one tenant, with all its domains."""
+    suffix_updates.use_latest(db)
     wanted = contracts.unique(payload.domains)
     if payload.contracted_domains is not None:
         _clean_contract(payload.contracted_domains)

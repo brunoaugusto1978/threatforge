@@ -23,6 +23,8 @@ LOG = logging.getLogger("threatforge.webhooks")
 
 EVENTS = {
     "brand_abuse.detected": "A brand scan found an abusive domain",
+    "subdomain.abandoned": "A subdomain of yours points to an address that no longer exists",
+    "subdomain.discovered": "A new subdomain of yours appeared",
     "phishing.detected": "A page analysis concluded that phishing is likely",
     "takedown.status_changed": "The status of a takedown changed",
     "credential.vip_exposed": "A monitored VIP identity appeared in a leak",

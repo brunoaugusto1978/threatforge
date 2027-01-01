@@ -1838,14 +1838,16 @@ function monitorCell(b) {
   const opened = r.pages_opened ? `, ${esc(r.pages_opened)} pages opened, ${esc(r.phishing_pages)} phishing` : "";
   const last = m.last_success_at ? `${esc(r.checked)} names checked, ${esc(r.new_findings)} new${opened}, ${esc(r.alerts_sent)} alerts<br>` : "";
   const cert = m.last_success_at && !["ok", "name_too_short"].includes(r.certificates) ? "Certificate search (crt.sh) was not completed in the last run<br>" : "";
-  return `${every}<br><span class="muted">${last}${cert}Next ${utcShort(m.next_run_at)}</span>`;
+  const search = { ok: "", internal_error: "Subdomain search failed in the last run<br>" }[r.subdomain_search || "ok"] ?? "Subdomain search was not completed in the last run<br>";
+  const lost = r.abandoned ? `<span style="color:var(--orange)">Abandoned subdomains: ${esc(r.abandoned)}</span><br>` : "";
+  return `${every}<br>${lost}<span class="muted">${last}${cert}${search}Next ${utcShort(m.next_run_at)}</span>`;
 }
 function brandMonitorForm(id) {
   const m = monitorOf(id) || { enabled: false, interval_hours: 12, analyze_pages: true };
   $("#brandEdit").innerHTML = `<div class="panel" style="margin-top:14px;border-left:3px solid var(--accent)">
     <b>Continuous monitoring of brand #${esc(id)}</b>
     ${brandMonitor.licensed || m.enabled ? "" : '<div class="muted" style="margin-top:8px">Requires the Enterprise license with real-time collection. Quick and Deep scan stay available.</div>'}
-    <div class="muted" style="margin-top:8px">Looks for new domains that imitate the brand and alerts once for each: when it appears, when its risk increases, or when it returns after a day offline.</div>
+    <div class="muted" style="margin-top:8px">Looks for new domains that imitate the brand and alerts once for each: when it appears, when its risk increases, or when it returns after a day offline. It also follows the real subdomains, and alerts when a new one appears or one is abandoned.</div>
     <label for="bm_hours">Interval</label>
     <select id="bm_hours">${brandMonitor.intervals.map(h => `<option value="${esc(h)}" ${h === m.interval_hours ? "selected" : ""}>Every ${esc(h)} hours</option>`).join("")}</select>
     <label style="display:flex;gap:8px;align-items:center;margin-top:10px">
@@ -1879,6 +1881,7 @@ async function loadBrands() {
         <td>
           ${can("analyst") && b.status !== "archived" ? actBtn("scanFast", b.id, "Quick scan") + " " + actBtn("scanDeep", b.id, "Deep scan") : ""}
           ${actBtn("findings", b.id, "Findings")}
+          ${actBtn("subdomains", b.id, "Subdomains")}
           ${can("admin") && b.status !== "archived" ? actBtn("brandMonitor", b.id, "Monitoring") : ""}
           ${can("admin") ? actBtn("editBrand", b.id, "Edit") : ""}
           ${can("admin") ? actBtn(b.status === "archived" ? "brandUnarchive" : "brandArchive", b.id, b.status === "archived" ? "Unarchive" : "Archive") : ""}
@@ -1903,6 +1906,38 @@ async function scan(id, deep) {
     toast(`Scan: ${r.checked} names checked, ${r.new_findings} new findings, ${r.alerts_sent} alerts${r.not_checked ? `. ${r.not_checked} names did not fit in the time limit` : ""}${r.pending ? `. ${r.pending} left for the next scan` : ""}${["ok", "name_too_short"].includes(r.certificates) ? "" : ". Certificate search (crt.sh) was not completed"}`);
     await loadBrands(); await findings(id);
   } catch (e) { toast(e.message, true); }
+}
+// ---- Real subdomains of the brand ----
+async function subdomains(id) {
+  let d;
+  try { d = await api("GET", `/brands/${id}/subdomains`); } catch (e) { toast(e.message, true); return; }
+  const state = (s) => s.at_risk ? `<b style="color:var(--orange)">Abandoned</b><br><span class="muted">points to <code>${esc(defang(s.missing))}</code>, which does not exist</span>`
+    : s.missing ? `<span class="muted">Points to <code>${esc(s.missing)}</code>, of the same domain, which does not exist</span>`
+    : esc({ live: "Online", registered: "No address", absent: "Offline" }[s.state] || "Not checked");
+  const rows = d.subdomains.map(s => `<tr>
+      <td><code>${esc(s.host)}</code>${s.status === "ignored" ? ' <span class="muted">(ignored)</span>' : ""}</td>
+      <td>${state(s)}</td>
+      <td class="muted">${s.alias && !s.missing ? `<code>${esc(s.alias)}</code><br>` : ""}${esc(s.ips.slice(0, 3).join(", "))}</td>
+      <td class="muted">${utcShort(s.first_seen)}</td>
+      <td class="muted">${utcShort(s.checked_at)}</td>
+      <td>${can("analyst") ? `<button class="sm ghost" data-action="subdomainIgnore" data-id="${esc(s.id)}" data-bid="${esc(id)}" data-to="${s.status === "ignored" ? "new" : "ignored"}">${s.status === "ignored" ? "Follow again" : "Ignore"}</button>` : ""}</td></tr>`).join("");
+  const searched = d.domains.map(x => `<code>${esc(x.domain)}</code>: ${x.searched_at ? `last complete search ${utcShort(x.searched_at)}` : "not searched yet"}`).join("<br>");
+  $("#findings").innerHTML = `<div class="panel" style="margin-top:14px"><b>Subdomains: ${esc(d.subdomains.length)}</b>
+    <div class="muted" style="margin:8px 0">Found in public certificates, and included in the domain. One that never had a certificate of its own may not appear.<br>${searched}</div>
+    ${can("analyst") ? `<button class="sm" data-action="subdomainScan" data-id="${esc(id)}">Search now</button>` : ""}
+    ${rows ? `<div style="overflow-x:auto"><table style="margin-top:8px"><thead><tr><th>Subdomain</th><th>State</th><th>Address</th><th>First seen</th><th>Checked</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ""}</div>`;
+}
+async function subdomainScan(id, btn) {
+  btn.disabled = true; btn.textContent = "Searching… it can take a few minutes";
+  try {
+    const r = await api("POST", `/brands/${id}/subdomains/scan`);
+    toast(`Subdomains: ${r.subdomains}, ${r.new_subdomains} new, ${r.abandoned} abandoned${r.subdomain_search === "ok" ? "" : ". The search was not completed, try again later"}`);
+  } catch (e) { toast(e.message, true); }
+  await subdomains(id);
+}
+async function subdomainIgnore(id, btn) {
+  try { await api("PATCH", `/surface/assets/${id}`, { status: btn.dataset.to }); await subdomains(Number(btn.dataset.bid)); }
+  catch (e) { toast(e.message, true); }
 }
 function findingState(f) {
   const ev = f.evidence || {};
@@ -3047,6 +3082,9 @@ const ACTIONS = {
   userDel: (id) => delUser(id),
   tenantDomains: (id) => tenantDomains(id),
   contractSave: (id) => saveContract(id),
+  subdomains: (id) => subdomains(id),
+  subdomainScan: (id, btn) => subdomainScan(id, btn),
+  subdomainIgnore: (id, btn) => subdomainIgnore(id, btn),
   billingCsv: () => downloadBilling(),
   domainsClose: () => { $("#domainBox").innerHTML = ""; },
   tenantKey: (id) => genTenantKey(id),

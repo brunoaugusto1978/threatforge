@@ -343,6 +343,17 @@ class SyncState(Base):
     items: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class PublicSuffixList(Base):
+    """One row: the newest list of domain endings, the same for everybody."""
+    __tablename__ = "public_suffix_list"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_check_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class Brand(Base):
     __tablename__ = "brands"
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_brand_tenant_name"),)
