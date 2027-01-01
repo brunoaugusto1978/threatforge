@@ -6,13 +6,17 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.21.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.22.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.21.0.md`](docs/RELEASE_NOTES_v0.21.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.22.0.md`](docs/RELEASE_NOTES_v0.22.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.22.0 — Customer Data
+
+Export of everything that belongs to one customer, and its deletion after a waiting time (Enterprise).
 
 ### v0.21.0 — Domains and Subdomains
 
@@ -278,10 +282,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.21.0`):
+Expected response (version tracks the current release, e.g. `0.22.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.21.0"}
+{"status":"ok","service":"threatforge","version":"0.22.0"}
 ```
 
 The API and UI will be available at:
@@ -776,7 +780,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.21.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.22.0 Community Preview**.
+ThreatForge v0.22.0 adds the export and the deletion of one customer.
 ThreatForge v0.21.0 follows the real subdomains of each brand and finds the abandoned ones.
 ThreatForge v0.20.0 adds the two-factor sign-in, password recovery and alerts by e-mail for the team.
 ThreatForge v0.19.0 adds the SaaS mode, with the customers separated by the database.
@@ -832,6 +837,7 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | Signed webhooks | Yes | Yes |
 | Alerts by e-mail for the team of each organization | No | Yes |
 | Monthly billing report of each customer | No | Yes |
+| Export and deletion of one customer | No | Yes |
 | Tenant isolation, RBAC, audit log, SSO-ready auth | Yes | Yes |
 | Exposure Monitoring (DRP): assets, findings, manual/authorized intake, dedup, server-side redaction | Yes | Yes |
 | Phishing page analysis, evidence, takedown notice draft and manual re-check | Yes | Yes |

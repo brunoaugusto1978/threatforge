@@ -69,6 +69,21 @@ class TenantUsage(Base):
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class TenantDeletion(Base):
+    """A customer that is going to be deleted, or was. Without foreign key: it is also the receipt."""
+    __tablename__ = "tenant_deletion"
+
+    tenant_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20))  # waiting | files | done
+    previous_status: Mapped[str] = mapped_column(String(20))
+    requested_by: Mapped[str] = mapped_column(String(255))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    delete_after: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    receipt: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
 class TenantInvite(Base):
     """Tenant access invitation. Token is stored as a hash; single use."""
     __tablename__ = "tenant_invites"

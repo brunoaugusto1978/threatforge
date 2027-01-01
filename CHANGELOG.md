@@ -17,6 +17,18 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.22.0] — 2027-01-01 — Customer Data
+
+### Added
+
+- With Enterprise, export of everything that belongs to one customer, and deletion with a waiting
+  time in which it can be canceled. Migration `20270104_01_deletion`.
+
+### Changed
+
+- With Docker Compose, the `webhook-worker` also uses the evidence volume, to delete the files of a
+  customer that left.
+
 ## [0.21.0] — 2027-01-01 — Domains and Subdomains
 
 ### Added

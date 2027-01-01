@@ -540,6 +540,10 @@ class TenantCreate(BaseModel):
         return v
 
 
+class TenantDeletionIn(BaseModel):
+    confirm_name: str = Field(max_length=255)
+
+
 class TenantContractIn(BaseModel):
     domains: StrictInt | None = None
     price_cents: StrictInt | None = None
@@ -555,6 +559,7 @@ class TenantOut(BaseModel):
     created_at: datetime
     domains: list[str] = []
     contracted_domains: int | None = None
+    delete_after: datetime | None = None
 
     model_config = {"from_attributes": True}
 
