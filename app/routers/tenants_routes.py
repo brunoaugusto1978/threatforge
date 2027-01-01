@@ -9,10 +9,11 @@ Regras:
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, contracts, features, invites, license_limits
+from app import audit, contracts, customer_data, features, invites, license_limits
 from app.auth import (
     Principal,
     operator_can_access_tenant,
@@ -45,6 +46,7 @@ from app.schemas import (
     TenantAccessOut,
     TenantContractIn,
     TenantCreate,
+    TenantDeletionIn,
     TenantOut,
 )
 from app.security import generate_api_key, generate_password, hash_password
@@ -118,7 +120,9 @@ def _with_domains(db: Session, tenants: list[Tenant]) -> list[Tenant]:
     domains = contracts.domains_of(db, ids)
     limits = {row.tenant_id: row.domains for row in db.scalars(
         select(TenantContract).where(TenantContract.tenant_id.in_(ids)))}
+    leaving = customer_data.pending(db, ids)
     for tenant in tenants:
+        tenant.delete_after = leaving[tenant.id].delete_after if tenant.id in leaving else None
         tenant.domains, tenant.contracted_domains = sorted(domains[tenant.id]), limits.get(tenant.id)
     return tenants
 
@@ -177,6 +181,75 @@ def billing_csv(request: Request, month: str | None = _MONTH, decimal: str = Que
                  target_id=data["month"], request=request)
     return Response(contracts.spreadsheet(data, comma=decimal == "comma"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="threatforge-billing-{data["month"]}.csv"'})
+
+
+# ============ EXPORT AND DELETION ============
+def _customer(db: Session, tenant_id: int) -> Tenant:
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found.")
+    return tenant
+
+
+@router.get("/tenants/{tenant_id}/export")
+def export_customer(tenant_id: int, request: Request, db: Session = Depends(get_db),
+                    principal: Principal = Depends(require_platform_admin)):
+    """Everything that belongs to the customer, in one zip. Never a password, a key or a token."""
+    customer_data.require_package()
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found.")
+    out, name, records = customer_data.export(db, tenant)
+    audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=tenant_id,
+                 operator_user_id=principal.user_id, action="tenant.export", target_type="tenant",
+                 target_id=tenant_id, request=request, detail={"records": records})
+    size = out.seek(0, 2)
+    out.seek(0)
+
+    def chunks():
+        with out:
+            while data := out.read(1024 * 1024):
+                yield data
+    return StreamingResponse(chunks(), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Content-Length": str(size)})
+
+
+@router.get("/deletions", dependencies=[Depends(require_platform_admin)])
+def list_deletions(db: Session = Depends(get_db)):
+    return customer_data.deletions(db)
+
+
+@router.post("/tenants/{tenant_id}/deletion")
+def request_deletion(tenant_id: int, payload: TenantDeletionIn, request: Request, db: Session = Depends(get_db),
+                     principal: Principal = Depends(require_platform_admin)):
+    """Suspends the customer now. The data is deleted for good when the waiting time ends."""
+    customer_data.require_package()
+    row = customer_data.request_deletion(db, _customer(db, tenant_id), payload.confirm_name, principal.subject)
+    audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=tenant_id,
+                 operator_user_id=principal.user_id, action="tenant.deletion_requested", target_type="tenant",
+                 target_id=tenant_id, request=request, detail={"delete_after": row.delete_after.isoformat()}, commit=False)
+    db.commit()
+    return {"delete_after": row.delete_after}
+
+
+@router.delete("/tenants/{tenant_id}/deletion", response_model=TenantOut)
+def cancel_deletion(tenant_id: int, request: Request, db: Session = Depends(get_db),
+                    principal: Principal = Depends(require_platform_admin)):
+    """The customer returns to the status it had before. Always possible while it waits."""
+    tenant = _customer(db, tenant_id)
+    row = customer_data.pending(db, [tenant_id]).get(tenant_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="There is no deletion to cancel.")
+    if row.previous_status == "active":
+        license_limits.ensure_tenant_seat(db)
+    tenant.status = row.previous_status
+    db.delete(row)
+    audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=tenant_id,
+                 operator_user_id=principal.user_id, action="tenant.deletion_canceled", target_type="tenant",
+                 target_id=tenant_id, request=request, commit=False)
+    db.commit()
+    db.refresh(tenant)
+    return _with_domains(db, [tenant])[0]
 
 
 # ============ TENANTS ============
@@ -252,6 +325,8 @@ def set_tenant_status(tenant_id: int, request: Request, status: str,
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant not found.")
+    if status == "active" and customer_data.pending(db, [tenant_id]):
+        raise HTTPException(status_code=409, detail="This customer is going to be deleted. Cancel the deletion first.")
     if status == "active" and tenant.status != "active":
         license_limits.ensure_tenant_seat(db)
     tenant.status = status

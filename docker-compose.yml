@@ -72,7 +72,10 @@ services:
       THREATFORGE_WEBHOOK_CA_FILE: ${THREATFORGE_WEBHOOK_CA_HOST_FILE:+/run/secrets/threatforge-webhook-ca.pem}
       THREATFORGE_COLLECTION_HEARTBEAT_FILE: /tmp/threatforge-webhook-heartbeat
       THREATFORGE_PUBLIC_SUFFIX_UPDATES: ${THREATFORGE_PUBLIC_SUFFIX_UPDATES:-true}
+      # deletes the files of a customer that left
+      EVIDENCE_STORAGE_DIR: ${EVIDENCE_STORAGE_DIR:-/data/evidence}
     volumes:
+      - evidence_data:/data/evidence
       - ${THREATFORGE_VAULT_KEY_HOST_FILE:-/dev/null}:/run/secrets/threatforge-vault.key:ro
       - ${THREATFORGE_WEBHOOK_CA_HOST_FILE:-/dev/null}:/run/secrets/threatforge-webhook-ca.pem:ro
     depends_on:

@@ -386,12 +386,12 @@ async function viewOpTenants(box) {
         <td><b>${esc(t.name)}</b></td>
         <td><code>${esc(t.slug)}</code></td>
         <td title="${esc(t.domains.join(", "))}">${_domainCount(t.domains.length, t.contracted_domains)}</td>
-        <td class="muted">${esc(t.status)}</td>
+        <td class="muted">${esc(t.status)}${t.delete_after ? `<br><b style="color:var(--orange)">will be deleted on ${esc(t.delete_after.slice(0, 10))}</b>` : ""}</td>
         <td>
           ${actBtn("tenantDomains", t.id, "Domains")}
           ${actBtn("enterTenant", t.id, "Enter tenant")}
           ${isPlatformAdmin() ? actBtn("tenantKey", t.id, "API key") : ""}
-          ${isPlatformAdmin() ? actBtn(t.status === "active" ? "tenantSuspend" : "tenantActivate", t.id, t.status === "active" ? "Suspend" : "Activate") : ""}
+          ${!isPlatformAdmin() ? "" : t.delete_after ? actBtn("tenantKeep", t.id, "Cancel deletion") + " " + actBtn("tenantLeave", t.id, "Download data") : actBtn(t.status === "active" ? "tenantSuspend" : "tenantActivate", t.id, t.status === "active" ? "Suspend" : "Activate") + " " + actBtn("tenantLeave", t.id, "Export or delete")}
         </td>
       </tr>`).join("");
     list.innerHTML = `<table><thead><tr><th>ID</th><th>Name</th><th>Slug</th><th>Domains</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="domainBox"></div>`;
@@ -449,6 +449,52 @@ async function genTenantKey(id) {
 }
 async function setTenantStatus(id, status) {
   try { await api("PATCH", `/tenants/${id}?status=${status}`); toast("Status updated"); renderOperator(); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ---- Export and deletion of a customer ----
+async function tenantLeave(id) {
+  const name = tenantNameFromList(id), waiting = Boolean(document.querySelector(`[data-action="tenantKeep"][data-id="${id}"]`));
+  let past = [];
+  try { past = await api("GET", "/deletions"); } catch { /* the buttons below say why */ }
+  const done = past.filter(d => d.status !== "waiting").slice(0, 10).map(d =>
+    `<div class="muted">${esc(d.name)}: deleted on ${utcShort(d.purged_at)}${d.status === "files" ? ", files still being removed" : ""}</div>`).join("");
+  $("#domainBox").innerHTML = `<div class="panel" style="margin-top:14px;max-width:760px"><b>${esc(name)}</b>
+    <div style="margin-top:12px"><b>Export</b><div class="muted" style="margin:4px 0 8px">One zip with the records and the evidence of this customer. Passwords, keys and tokens are never included. It can take a few minutes.</div>
+      <button class="sm" data-action="tenantExport" data-id="${esc(id)}">Download data</button></div>
+    ${waiting ? "" : `<div style="margin-top:18px"><b>Delete</b><div class="muted" style="margin:4px 0 8px">The access ends now. In 30 days everything is deleted for good, and until then you can cancel. Export the data first if the customer needs it.</div>
+      <label for="leaveName">Type <b>${esc(name)}</b> to confirm</label><input id="leaveName" autocomplete="off">
+      <button class="sm danger" data-action="tenantDelete" data-id="${esc(id)}">Delete in 30 days</button></div>`}
+    ${done ? `<div style="margin-top:18px"><b>Already deleted</b>${done}</div>` : ""}
+    <div style="margin-top:14px"><button class="sm ghost" data-action="domainsClose">Close</button></div></div>`;
+  $("#domainBox").scrollIntoView({ block: "nearest" });
+}
+async function tenantExport(id, btn) {
+  btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const res = await fetch(`/tenants/${encodeURIComponent(id)}/export`, { credentials: "same-origin" });
+    if (!res.ok) {
+      let msg = `Error ${res.status}`;
+      try { const j = await res.json(); if (typeof j.detail === "string") msg = j.detail; } catch {}
+      throw new Error(msg);
+    }
+    const name = (/filename="([^"]+)"/.exec(res.headers.get("content-disposition") || "") || [])[1] || "export.zip";
+    const url = URL.createObjectURL(await res.blob());
+    const a = el("a", { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = "Download data";
+}
+async function tenantDelete(id) {
+  try {
+    const r = await api("POST", `/tenants/${id}/deletion`, { confirm_name: $("#leaveName").value });
+    toast(`Access ended. The data will be deleted on ${r.delete_after.slice(0, 10)}`);
+    await renderOperator();
+  } catch (e) { toast(e.message, true); }
+}
+async function tenantKeep(id) {
+  try { await api("DELETE", `/tenants/${id}/deletion`); toast("Deletion canceled"); await renderOperator(); }
   catch (e) { toast(e.message, true); }
 }
 
@@ -3085,6 +3131,10 @@ const ACTIONS = {
   subdomains: (id) => subdomains(id),
   subdomainScan: (id, btn) => subdomainScan(id, btn),
   subdomainIgnore: (id, btn) => subdomainIgnore(id, btn),
+  tenantLeave: (id) => tenantLeave(id),
+  tenantExport: (id, btn) => tenantExport(id, btn),
+  tenantDelete: (id) => tenantDelete(id),
+  tenantKeep: (id) => tenantKeep(id),
   billingCsv: () => downloadBilling(),
   domainsClose: () => { $("#domainBox").innerHTML = ""; },
   tenantKey: (id) => genTenantKey(id),

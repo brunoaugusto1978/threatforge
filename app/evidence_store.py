@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shutil
 import uuid
 from pathlib import Path
 
@@ -136,3 +137,19 @@ def delete_key(storage_key: str | None) -> None:
             full.unlink()
     except OSError:
         pass
+
+
+def exists(storage_key: str) -> bool:
+    try:
+        return _full(storage_key).is_file()
+    except EvidenceConfigError:
+        return False
+
+
+def delete_tenant(tenant_id: int) -> None:
+    """Every file of one customer. ``OSError`` if something could not be deleted."""
+    folder = _base_dir() / str(_positive_id(tenant_id, "tenant_id"))
+    if folder.is_symlink():
+        raise OSError("the folder of the customer is a link")
+    if folder.exists():
+        shutil.rmtree(folder)

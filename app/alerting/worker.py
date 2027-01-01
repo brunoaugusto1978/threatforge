@@ -7,7 +7,7 @@ import time
 
 from sqlalchemy import select
 
-from app import contracts, saas, tenant_guard, vault
+from app import contracts, customer_data, saas, tenant_guard, vault
 from app.alerting import email_alerts, service
 from app.brand import suffix_updates
 from app.collection import healthcheck
@@ -64,6 +64,7 @@ def main() -> int:
                     db.commit()
                     contracts.record_month(db)
                     db.commit()
+                customer_data.purge_due(SessionLocal)
                 last_purge = time.monotonic()
         except Exception as exc:
             LOG.error("webhook cycle failed error_type=%s", type(exc).__name__)
