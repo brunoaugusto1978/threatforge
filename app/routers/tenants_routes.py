@@ -8,22 +8,26 @@ Regras:
 """
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, invites, license_limits
+from app import audit, contracts, features, invites, license_limits
 from app.auth import (
     Principal,
     operator_can_access_tenant,
     require_operator,
     require_platform_admin,
 )
+from app.brand import monitor
+from app.brand.typosquat import brand_label
 from app.database import get_db
 from app.models import (
     ApiKey,
+    Brand,
     OperatorTenantAccess,
     Tenant,
+    TenantContract,
     TenantInvite,
     User,
     utcnow,
@@ -39,6 +43,7 @@ from app.schemas import (
     OperatorUpdate,
     TenantAccessGrant,
     TenantAccessOut,
+    TenantContractIn,
     TenantCreate,
     TenantOut,
 )
@@ -61,6 +66,118 @@ def _assert_tenant_access(db: Session, principal: Principal, tenant_id: int) -> 
     return tenant
 
 
+# ============ DOMAINS ============
+def _clean_contract(*terms) -> dict:
+    package = contracts.editor()
+    if package is None:
+        raise HTTPException(status_code=402, detail=(
+            "The contract of a customer needs a valid ThreatForge Enterprise license."))
+    try:
+        return package.clean(*terms)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _check_new_domains(db: Session, payload: TenantCreate) -> None:
+    """One organization is one tenant, with all its domains."""
+    wanted = contracts.unique(payload.domains)
+    if payload.contracted_domains is not None:
+        _clean_contract(payload.contracted_domains)
+    if payload.monitor:
+        features.ensure_enabled(features.Feature.FEEDS_REALTIME)
+    if wanted:
+        names = {t.id: t.name for t in db.scalars(select(Tenant))}
+        for tenant_id, domains in contracts.domains_of(db, names).items():
+            if domains & wanted:
+                raise HTTPException(status_code=409, detail=(
+                    f"{sorted(domains & wanted)[0]} already belongs to {names[tenant_id]}. "
+                    "Add the other domains of this customer there."))
+
+
+def _register_domains(db: Session, tenant: Tenant, payload: TenantCreate, actor: str) -> None:
+    """Domains with the same name (``brand.com``, ``brand.com.br``) are one brand, the others one each,
+    because each name is searched and scored on its own."""
+    groups: dict[str, list[str]] = {}
+    for domain in dict.fromkeys(payload.domains):
+        groups.setdefault(brand_label(domain), []).append(domain)
+    for index, domains in enumerate(groups.values()):
+        brand = Brand(tenant_id=tenant.id, name=domains[0] if index else tenant.name, official_domains=",".join(domains))
+        db.add(brand)
+        db.flush()
+        if payload.monitor:
+            monitor.configure(db, brand, enabled=True, interval_hours=12)
+    if payload.contracted_domains is not None:
+        db.add(TenantContract(tenant_id=tenant.id, domains=payload.contracted_domains, updated_by=actor))
+    db.flush()
+    contracts.record_month(db, tenant.id)
+
+
+def _with_domains(db: Session, tenants: list[Tenant]) -> list[Tenant]:
+    ids = [tenant.id for tenant in tenants]
+    domains = contracts.domains_of(db, ids)
+    limits = {row.tenant_id: row.domains for row in db.scalars(
+        select(TenantContract).where(TenantContract.tenant_id.in_(ids)))}
+    for tenant in tenants:
+        tenant.domains, tenant.contracted_domains = sorted(domains[tenant.id]), limits.get(tenant.id)
+    return tenants
+
+
+@router.get("/tenants/{tenant_id}/domains")
+def tenant_domains(tenant_id: int, db: Session = Depends(get_db), principal: Principal = Depends(require_operator)):
+    _assert_tenant_access(db, principal, tenant_id)
+    return contracts.operator_view(db, tenant_id)
+
+
+@router.put("/tenants/{tenant_id}/contract")
+def set_contract(tenant_id: int, payload: TenantContractIn, request: Request, db: Session = Depends(get_db),
+                 principal: Principal = Depends(require_platform_admin)):
+    """What the customer contracted. Domains above it are not blocked, only reported. ``null`` in
+    ``domains`` removes the contract, also without a license."""
+    _assert_tenant_access(db, principal, tenant_id)
+    new = None
+    if payload.domains is not None:
+        new = _clean_contract(payload.domains, payload.price_cents, payload.extra_cents, payload.currency)
+    license_limits.lock(db)  # two operators may define it for the first time together
+    row = db.get(TenantContract, tenant_id)
+    before = {name: getattr(row, name) for name in ("domains", "price_cents", "extra_cents", "currency")} if row else None
+    if new is None and row is not None:
+        db.delete(row)
+    elif new is not None:
+        if row is None:
+            row = TenantContract(tenant_id=tenant_id)
+            db.add(row)
+        for name, value in new.items():
+            setattr(row, name, value)
+        row.updated_by = principal.subject
+    db.flush()
+    contracts.record_month(db, tenant_id)
+    audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=tenant_id,
+                 operator_user_id=principal.user_id, action="tenant.set_contract", target_type="tenant",
+                 target_id=tenant_id, request=request, detail={"from": before, "to": new}, commit=False)
+    db.commit()
+    return contracts.operator_view(db, tenant_id)
+
+
+_MONTH = Query(default=None, pattern=r"^20\d\d-(0[1-9]|1[0-2])$")
+
+
+@router.get("/billing", dependencies=[Depends(require_platform_admin)])
+def billing(month: str | None = _MONTH, db: Session = Depends(get_db)):
+    """Use of every customer in a month, and what to charge."""
+    return contracts.report(db, month)
+
+
+@router.get("/billing.csv")
+def billing_csv(request: Request, month: str | None = _MONTH, decimal: str = Query(default="point", pattern="^(point|comma)$"),
+                db: Session = Depends(get_db), principal: Principal = Depends(require_platform_admin)):
+    data = contracts.report(db, month)
+    audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=None,
+                 operator_user_id=principal.user_id, action="billing.export", target_type="billing",
+                 target_id=data["month"], request=request)
+    return Response(contracts.report_csv(data, comma=decimal == "comma"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="threatforge-billing-{data["month"]}.csv"'})
+
+
 # ============ TENANTS ============
 @router.post("/tenants", status_code=201)  # sem response_model: retorna link/convite extras
 def create_tenant(payload: TenantCreate, request: Request, db: Session = Depends(get_db),
@@ -73,16 +190,19 @@ def create_tenant(payload: TenantCreate, request: Request, db: Session = Depends
         i += 1
     if db.scalar(select(User).where(User.email == payload.admin_email)):
         raise HTTPException(status_code=409, detail="E-mail de admin já em uso.")
+    _check_new_domains(db, payload)
     license_limits.ensure_tenant_seat(db)
     license_limits.ensure_user_seat(db)
 
     tenant = Tenant(name=payload.name, slug=slug, status="active")
     db.add(tenant)
     db.flush()
+    _register_domains(db, tenant, payload, principal.subject)
     audit.record(db, actor=principal.subject, actor_role="platform_admin", tenant_id=tenant.id,
                  operator_user_id=principal.user_id, action="tenant.create",
                  target_type="tenant", target_id=tenant.id, request=request,
-                 detail={"name": tenant.name, "admin": payload.admin_email}, commit=False)
+                 detail={"name": tenant.name, "admin": payload.admin_email, "domains": payload.domains,
+                         "contracted_domains": payload.contracted_domains}, commit=False)
 
     if payload.admin_password:
         admin = User(email=payload.admin_email, hashed_password=hash_password(payload.admin_password),
@@ -90,7 +210,7 @@ def create_tenant(payload: TenantCreate, request: Request, db: Session = Depends
         db.add(admin)
         db.commit()
         db.refresh(tenant)
-        return TenantOut.model_validate(tenant).model_dump()
+        return TenantOut.model_validate(_with_domains(db, [tenant])[0]).model_dump()
 
     admin = User(email=payload.admin_email,
                  hashed_password=hash_password(generate_password(20)),
@@ -101,7 +221,7 @@ def create_tenant(payload: TenantCreate, request: Request, db: Session = Depends
     db.refresh(admin)
     inv = invites.create_invite(db, tenant=tenant, email=payload.admin_email, role="admin",
                                 user=admin, invited_by=principal.subject, request=request)
-    out = TenantOut.model_validate(tenant).model_dump()
+    out = TenantOut.model_validate(_with_domains(db, [tenant])[0]).model_dump()
     out["invite_link"] = inv["link"]
     out["invite_email_sent"] = inv["email_sent"]
     out["admin_email"] = payload.admin_email
@@ -118,7 +238,7 @@ def list_tenants(db: Session = Depends(get_db), principal: Principal = Depends(r
             OperatorTenantAccess.is_active == True,  # noqa: E712
         )
         stmt = stmt.where(Tenant.id.in_(allowed))
-    return list(db.scalars(stmt))
+    return _with_domains(db, list(db.scalars(stmt)))
 
 
 @router.patch("/tenants/{tenant_id}", response_model=TenantOut)
@@ -140,13 +260,13 @@ def set_tenant_status(tenant_id: int, request: Request, status: str,
                  operator_user_id=principal.user_id, action="tenant.set_status",
                  target_type="tenant", target_id=tenant_id, request=request,
                  detail={"status": status})
-    return tenant
+    return _with_domains(db, [tenant])[0]
 
 
 @router.get("/tenants/{tenant_id}/stats")
 def tenant_stats(tenant_id: int, db: Session = Depends(get_db),
                  principal: Principal = Depends(require_operator)):
-    from app.models import Brand, BrandFinding, Observable
+    from app.models import BrandFinding, Observable
 
     tenant = _assert_tenant_access(db, principal, tenant_id)
 

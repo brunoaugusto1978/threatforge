@@ -344,12 +344,18 @@ async function renderOperator() {
     class: OP_TAB === id ? "active" : "", onclick: () => { OP_TAB = id; renderOperator(); }
   }, label);
   tabs.append(tb("tenants", "Tenants"));
-  if (isPlatformAdmin()) tabs.append(tb("operators", "Operators"));
+  if (isPlatformAdmin()) {
+    tabs.append(tb("operators", "Operators"));
+    api("GET", "/license/capabilities").then(c => {
+      if (Object.values(c.features).some(Boolean)) tabs.append(tb("billing", "Billing"));
+    }).catch(() => {});
+  }
   m.innerHTML = "";
   m.append(tabs);
   const body = el("div", { id: "opBody" });
   m.append(body);
   if (OP_TAB === "operators" && isPlatformAdmin()) await viewOpOperators(body);
+  else if (OP_TAB === "billing" && isPlatformAdmin()) await viewOpBilling(body);
   else await viewOpTenants(body);
 }
 
@@ -363,8 +369,11 @@ async function viewOpTenants(box) {
       field("Tenant name", inputEl("tName", "e.g. Customer X")),
       field("Admin e-mail", inputEl("tEmail", "admin@customer.com")),
       field("Password (empty = send invitation)", inputEl("tPass", "", "password")),
+      field("Domains (one or more, separated by commas)", inputEl("tDomains", "customer.com, customer.com.br")),
+      el("span", { id: "tPaid", class: "row" }),
       el("button", { onclick: createTenant }, "Create tenant")));
     box.append(p);
+    tenantPaidFields();
   }
   const list = el("div", { class: "panel", id: "tList" }, "loading…");
   box.append(list);
@@ -376,22 +385,52 @@ async function viewOpTenants(box) {
         <td>${esc(t.id)}</td>
         <td><b>${esc(t.name)}</b></td>
         <td><code>${esc(t.slug)}</code></td>
+        <td title="${esc(t.domains.join(", "))}">${_domainCount(t.domains.length, t.contracted_domains)}</td>
         <td class="muted">${esc(t.status)}</td>
         <td>
+          ${actBtn("tenantDomains", t.id, "Domains")}
           ${actBtn("enterTenant", t.id, "Enter tenant")}
           ${isPlatformAdmin() ? actBtn("tenantKey", t.id, "API key") : ""}
           ${isPlatformAdmin() ? actBtn(t.status === "active" ? "tenantSuspend" : "tenantActivate", t.id, t.status === "active" ? "Suspend" : "Activate") : ""}
         </td>
       </tr>`).join("");
-    list.innerHTML = `<table><thead><tr><th>ID</th><th>Name</th><th>Slug</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    list.innerHTML = `<table><thead><tr><th>ID</th><th>Name</th><th>Slug</th><th>Domains</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table><div id="domainBox"></div>`;
     list.dataset.names = JSON.stringify(Object.fromEntries(items.map(t => [t.id, t.name])));
   } catch (e) { list.textContent = e.message; }
 }
+// A suggestion only: the server knows every ending and is who counts.
+const _ownDomains = (all) => [...new Set(all.map(d => d.replace(/^www\./, "")))].filter((d, _, own) => !own.some(o => d.endsWith("." + o)));
+const _domainsIn = (text) => [...new Set(text.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+
+// Contract and continuous monitoring exist only with Enterprise.
+async function tenantPaidFields() {
+  let c;
+  try { c = await api("GET", "/license/capabilities"); } catch { return; }
+  const box = $("#tPaid");
+  if (!box || !Object.values(c.features).some(Boolean)) return;
+  const count = inputEl("tContract", "No contract", "number");
+  count.min = "1";
+  count.addEventListener("input", () => { count.dataset.typed = "1"; });
+  $("#tDomains").addEventListener("input", (e) => {
+    if (!count.dataset.typed) count.value = _ownDomains(_domainsIn(e.target.value)).length || "";
+  });
+  box.append(field("Contracted domains", count));
+  if (capabilityEnabled(c, "feeds.realtime")) {
+    box.append(el("label", { style: "display:flex;gap:8px;align-items:center", html:
+      '<input type="checkbox" id="tMonitor" style="width:auto" checked> Monitor them from now on' }));
+  }
+}
+
 async function createTenant() {
   const name = $("#tName").value.trim(), email = $("#tEmail").value.trim(), pass = $("#tPass").value;
   if (!name || !email) { toast("Provide tenant name and admin e-mail.", true); return; }
   const body = { name, admin_email: email };
   if (pass) body.admin_password = pass;
+  body.domains = _domainsIn($("#tDomains").value);
+  const contracted = $("#tContract");
+  if (contracted && !contracted.checkValidity()) { toast("Contracted domains: use a whole number from 1, or leave it empty.", true); return; }
+  if (contracted && contracted.value) body.contracted_domains = Number(contracted.value);
+  body.monitor = Boolean(body.domains.length && $("#tMonitor") && $("#tMonitor").checked);
   try {
     const r = await api("POST", "/tenants", body);
     if (r.invite_link) {
@@ -411,6 +450,96 @@ async function genTenantKey(id) {
 async function setTenantStatus(id, status) {
   try { await api("PATCH", `/tenants/${id}?status=${status}`); toast("Status updated"); renderOperator(); }
   catch (e) { toast(e.message, true); }
+}
+
+// ---- Domains of a customer ----
+const _domainCount = (used, contracted) => !contracted ? esc(used)
+  : `${esc(used)} of ${esc(contracted)}` + (used > contracted ? ` <span style="color:var(--orange)">(+${esc(used - contracted)} extra)</span>` : "");
+const _money = (cents, currency) => cents == null ? "—" : `${esc(currency)} ${esc((cents / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }))}`;
+const _extraNote = (d) => !d.contracted ? "" : `<div class="muted" style="margin-top:8px">Domains above the contracted number are also monitored and are charged as extra in the month.</div>`;
+
+async function tenantDomains(id) {
+  const box = $("#domainBox");
+  let d;
+  try { d = await api("GET", `/tenants/${id}/domains`); } catch (e) { toast(e.message, true); return; }
+  const edit = d.editable && isPlatformAdmin();
+  box.innerHTML = `<div class="panel" style="margin-top:14px;max-width:760px"><b>Domains — ${esc(tenantNameFromList(id))}</b>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;margin-top:10px">
+      <div><b>Monitored: ${_domainCount(d.used, d.contracted)}</b>${_domainList(d)
+        || '<div class="muted">None yet.</div>'}
+        <div class="muted" style="margin-top:8px">To add or remove one, enter the tenant and open Brands.</div></div>
+      <div><b>Contracted</b>
+        ${[["contractCount", "Domains", "1", "1", "No contract", d.contracted], ["contractPrice", "Price per domain, each month", "0", "0.01", "Not informed", _units(d.terms.price_cents)],
+          ["contractExtra", "Price per extra domain", "0", "0.01", "Same price", _units(d.terms.extra_cents)]].map(([key, label, min, step, hint, value]) =>
+          `<label style="display:block;margin-top:6px">${label}<input id="${key}" type="number" min="${min}" step="${step}" placeholder="${hint}" value="${esc(value ?? "")}" ${edit ? "" : "disabled"} style="display:block"></label>`).join("")}
+        <label style="display:block;margin-top:6px">Currency<input id="contractCurrency" maxlength="3" value="${esc(d.terms.currency || "BRL")}" ${edit ? "" : "disabled"} style="display:block"></label>
+        <div class="muted" style="margin-top:6px">${d.editable ? "Nothing is blocked above this number: the extra domains go to the billing report."
+          : "Needs a valid ThreatForge Enterprise license."}</div></div>
+      <div><b>Use of each month</b>${d.months.map(m => `<div>${esc(m.month)}: ${_domainCount(m.domains, m.contracted)}</div>`).join("")
+        || '<div class="muted">Not measured yet.</div>'}
+        <div class="muted" style="margin-top:6px">The most domains at the same time in the month.</div></div></div>
+    <div class="row" style="margin-top:12px">${edit ? actBtn("contractSave", id, "Save", "") : ""}
+      <button class="sm ghost" data-action="domainsClose">Close</button></div></div>`;
+  box.scrollIntoView({ block: "nearest" });
+}
+
+const _domainList = (d) => d.domains.map(x => `<div><code>${esc(x)}</code></div>` + d.subdomains.filter(s => s.endsWith("." + x))
+  .map(s => `<div class="muted" style="padding-left:14px"><code>${esc(s)}</code> included</div>`).join("")).join("");
+const _units = (cents) => cents == null ? null : (cents / 100).toFixed(2);
+const _cents = (input) => input.value ? Math.round(Number(input.value) * 100) : null;
+
+async function saveContract(id) {
+  const input = $("#contractCount");
+  const price = $("#contractPrice"), extra = $("#contractExtra");
+  if (!input.checkValidity()) { toast("Domains: use a whole number from 1, or leave it empty.", true); return; }
+  if (!price.checkValidity() || !extra.checkValidity()) { toast("Prices: use a number with up to two decimals.", true); return; }
+  if (!input.value && (price.value || extra.value)) { toast("Enter how many domains were contracted.", true); return; }
+  try {
+    await api("PUT", `/tenants/${id}/contract`, { domains: input.value ? Number(input.value) : null,
+      price_cents: _cents(price), extra_cents: _cents(extra), currency: $("#contractCurrency").value.trim() });
+    toast("Contract saved");
+    await renderOperator();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ---- Billing: use of each month and what to charge ----
+async function viewOpBilling(box, month) {
+  let d;
+  try { d = await api("GET", "/billing" + (month ? `?month=${encodeURIComponent(month)}` : "")); }
+  catch (e) { box.textContent = e.message; return; }
+  const rows = d.customers.map(c => `<tr>
+      <td><b>${esc(c.name)}</b>${c.status === "active" ? "" : ` <span class="muted">${esc(c.status)}</span>`}</td>
+      <td>${esc(c.contracted ?? "—")}</td>
+      <td title="${esc(c.names.join(", "))}">${esc(c.domains)}</td>
+      <td>${c.extra ? `<b style="color:var(--orange)">${esc(c.extra)}</b>` : "0"}</td>
+      <td>${_money(c.contracted_cents, c.currency)}</td>
+      <td>${_money(c.extra_total_cents, c.currency)}</td>
+      <td><b>${_money(c.total_cents, c.currency)}</b></td>
+      <td class="muted">${utcShort(c.measured_at)}</td></tr>`).join("");
+  const totals = Object.entries(d.totals).map(([currency, cents]) => _money(cents, currency)).join(" + ");
+  box.innerHTML = `<h2 class="title">Billing</h2>
+    <p class="muted">The most domains that each customer had at the same time in the month, and the contract valid in it.</p>
+    <div class="panel"><div class="row"><select id="billMonth" style="width:auto">${d.months.map(m =>
+      `<option ${m === d.month ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+      <b>${d.closed ? "Closed month" : "Month in progress: it can still change"}</b>
+      <button class="sm" data-action="billingCsv" ${d.customers.length ? "" : "disabled"}>Download CSV</button></div></div>
+    <div class="panel">${rows ? `<div style="overflow-x:auto"><table><thead><tr><th>Customer</th><th>Contracted</th><th>Used</th><th>Extra</th><th>Contracted amount</th><th>Extra amount</th><th>Total</th><th>Last measured</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p><b>Total: ${totals || "—"}</b>${d.without_price ? ` <span class="muted">Customers without a contract or price, not in the total: ${esc(d.without_price)}</span>` : ""}</p>`
+      : '<span class="muted">Nothing was measured in this month. The webhook-worker service measures it several times a day.</span>'}</div>`;
+  $("#billMonth").addEventListener("change", (e) => viewOpBilling(box, e.target.value));
+}
+
+async function downloadBilling() {
+  const month = $("#billMonth").value;
+  const comma = (1.5).toLocaleString().includes(",") ? "comma" : "point";  // as the spreadsheet of this person expects
+  try {
+    const res = await fetch(`/billing.csv?month=${encodeURIComponent(month)}&decimal=${comma}`, { credentials: "same-origin" });
+    if (!res.ok) throw new Error(`Error ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = el("a", { href: url, download: `threatforge-billing-${month}.csv` });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch (e) { toast(e.message, true); }
 }
 
 // ---- Modo support: entrar/sair do tenant ----
@@ -1680,7 +1809,12 @@ async function viewBrands() {
       field("Brand name", inputEl("brName", "e.g. Example Bank")),
       field("Official domains (comma-separated)", inputEl("brDomains", "example-bank.example")),
       el("button", { onclick: addBrand }, "Add brand")));
+    const count = el("div", { id: "brCount" });
+    p.append(count);
     m.append(p);
+    api("GET", "/organization/domains").then(d => {
+      if (d.contracted) count.innerHTML = `<div style="margin-top:10px"><b>Monitored domains: ${_domainCount(d.used, d.contracted)}</b></div>${_extraNote(d)}`;
+    }).catch(() => {});
   }
   m.append(el("div", { class: "panel", id: "brList" }, "loading…"));
   await loadBrands();
@@ -2724,6 +2858,12 @@ async function viewOrg() {
       "<b>Monitoring scope:</b> " + labels.map(esc).join(", ") }));
   }
   m.append(p);
+  let d;
+  try { d = await api("GET", "/organization/domains"); } catch { return; }
+  if (!m.contains(p)) return;
+  m.append(el("div", { class: "panel", style: "max-width:640px;margin-top:16px", html:
+    `<b>Monitored domains: ${_domainCount(d.used, d.contracted)}</b>` + (_domainList(d)
+      || '<div class="muted">None yet. Register them in Brands.</div>') + _extraNote(d) }));
 }
 async function saveOrg() {
   const body = { criticality: $("#org_criticality").value };
@@ -2905,6 +3045,10 @@ const ACTIONS = {
   userOff: (id) => toggleUser(id, false),
   userReset: (id) => resetUser(id),
   userDel: (id) => delUser(id),
+  tenantDomains: (id) => tenantDomains(id),
+  contractSave: (id) => saveContract(id),
+  billingCsv: () => downloadBilling(),
+  domainsClose: () => { $("#domainBox").innerHTML = ""; },
   tenantKey: (id) => genTenantKey(id),
   enterTenant: (id) => enterTenant(id),
   tenantSuspend: (id) => setTenantStatus(id, "suspended"),

@@ -45,3 +45,9 @@ for authoritative license terms.
   psycopg2-binary ...... LGPL-3.0-or-later
 
 Full third-party license texts are available from the respective projects.
+
+Third-party data
+----------------
+app/brand/public_suffix_list.dat is an unmodified copy of the Public Suffix List
+(https://publicsuffix.org/list/), under the Mozilla Public License 2.0
+(https://mozilla.org/MPL/2.0/). tests/public_suffix_cases.txt is its test data, public domain.

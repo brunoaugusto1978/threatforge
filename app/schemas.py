@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StrictInt, field_validator
 
 ObservableType = Literal["ip", "domain", "url", "hash", "email", "cve"]
 
@@ -119,6 +119,18 @@ class SyncResult(BaseModel):
 
 
 # --- Brand ---
+def _official_domains(v: list[str]) -> list[str]:
+    cleaned = []
+    for d in v:
+        d = refang(d).lower().strip()
+        if not _RE["domain"].match(d):
+            raise ValueError(f"invalid official domain: {d!r}")
+        cleaned.append(d)
+    if not cleaned:
+        raise ValueError("provide at least one official domain")
+    return cleaned
+
+
 class BrandCreate(BaseModel):
     name: str
     official_domains: list[str]
@@ -142,15 +154,7 @@ class BrandCreate(BaseModel):
     @field_validator("official_domains")
     @classmethod
     def _domains_ok(cls, v: list[str]) -> list[str]:
-        cleaned = []
-        for d in v:
-            d = refang(d).lower().strip()
-            if not _RE["domain"].match(d):
-                raise ValueError(f"invalid official domain: {d!r}")
-            cleaned.append(d)
-        if not cleaned:
-            raise ValueError("provide at least one official domain")
-        return cleaned
+        return _official_domains(v)
 
 
 class BrandUpdate(BaseModel):
@@ -502,6 +506,9 @@ class TenantCreate(BaseModel):
     name: str
     admin_email: str
     admin_password: str | None = None  # if empty, generates a temporary password
+    domains: list[str] = Field(default_factory=list, max_length=500)
+    contracted_domains: StrictInt | None = None
+    monitor: bool = False  # start the continuous monitoring of the domains now
 
     @field_validator("name")
     @classmethod
@@ -510,6 +517,11 @@ class TenantCreate(BaseModel):
         if not v or len(v) > 255:
             raise ValueError("nome do tenant inválido (1–255)")
         return v
+
+    @field_validator("domains")
+    @classmethod
+    def _domains_ok(cls, v: list[str]) -> list[str]:
+        return _official_domains(v) if v else []
 
     @field_validator("admin_email")
     @classmethod
@@ -528,12 +540,21 @@ class TenantCreate(BaseModel):
         return v
 
 
+class TenantContractIn(BaseModel):
+    domains: StrictInt | None = None
+    price_cents: StrictInt | None = None
+    extra_cents: StrictInt | None = None
+    currency: str = "BRL"
+
+
 class TenantOut(BaseModel):
     id: int
     name: str
     slug: str
     status: str
     created_at: datetime
+    domains: list[str] = []
+    contracted_domains: int | None = None
 
     model_config = {"from_attributes": True}
 

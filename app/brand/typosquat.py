@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from app.brand.public_suffix import public_suffix
+
 # TLDs commonly used in brand phishing plus cheap generic TLDs
 TLDS = [
     "com", "com.br", "net", "net.br", "org", "app", "online", "site",
@@ -46,14 +48,13 @@ QWERTY = {
 
 
 def split_domain(domain: str) -> tuple[str, str]:
-    """Separa label + tld. Trata TLDs de 2 níveis (com.br, net.br...)."""
+    """Name and ending: ``shop.brand.com.br`` -> (``shop.brand``, ``com.br``)."""
     domain = domain.lower().strip()
-    for tld in sorted(TLDS, key=len, reverse=True):
-        suffix = "." + tld
-        if domain.endswith(suffix):
-            return domain[: -len(suffix)], tld
-    parts = domain.split(".", 1)
-    return (parts[0], parts[1]) if len(parts) == 2 else (domain, "com")
+    suffix = public_suffix(domain)
+    if domain == suffix:  # the owner of an ending, or a name without one
+        label, _, rest = domain.partition(".")
+        return label, rest or "com"
+    return domain[: -len(suffix) - 1], suffix
 
 
 def _valid_label(label: str) -> bool:
