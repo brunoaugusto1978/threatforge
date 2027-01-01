@@ -11,7 +11,7 @@ and [`docs/LICENSE_FAQ.md`](docs/LICENSE_FAQ.md); for shipped history see
 
 ## Where we are
 
-**v0.20.0 — Community Preview.** Phishing analysis and takedown joined the platform
+**v0.21.0 — Community Preview.** Phishing analysis and takedown joined the platform
 in v0.12.0, after Telegram Intelligence in v0.11.0. Delivered since the first public release:
 multi-tenant/RBAC/audit, investigation cases/evidence/export, gated integrations
 catalog, Exposure Monitoring, Attack Surface Discovery, Correlation, Credential
@@ -45,9 +45,9 @@ database and schema and unlocks capabilities through the feature gate
 (`app/features.py`) and the pluggable registries.
 
 Implemented: signed licensing, premium PDF, Telegram collection and analysis,
-scheduled takedown follow-up, MISP and OpenCTI import, delivery of indicators to MISP and in STIX, TAXII and CSV, and continuous brand monitoring with page analysis, the breach check of imported passwords, the SaaS mode and alerts by e-mail. Planned:
+scheduled takedown follow-up, MISP and OpenCTI import, delivery of indicators to MISP and in STIX, TAXII and CSV, and continuous brand monitoring with page analysis, the breach check of imported passwords, the SaaS mode, alerts by e-mail and the monthly billing report. Planned:
 
-- **SaaS** — plan and resources per customer, export and deletion of a customer ([`docs/SAAS.md`](docs/SAAS.md)).
+- **SaaS** — export and deletion of a customer.
 - **Dark/deep-web feeds** — automated collection connectors from lawful sources
   (behind the gate; connectors live outside this repository).
 - **Breach enrichment by domain** — which addresses of a customer appear in known leaks.

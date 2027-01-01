@@ -6,13 +6,19 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.20.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.21.0 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.20.0.md`](docs/RELEASE_NOTES_v0.20.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.21.0.md`](docs/RELEASE_NOTES_v0.21.0.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.21.0 — Domains and Subdomains
+
+The monitoring follows the real subdomains of each brand and alerts when a new one appears or one is
+abandoned: [`docs/BRAND_MONITORING.md`](docs/BRAND_MONITORING.md). The domains of an organization are
+registered together with it: [`docs/DOMAINS.md`](docs/DOMAINS.md).
 
 ### v0.20.0 — Account Security
 
@@ -272,10 +278,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.20.0`):
+Expected response (version tracks the current release, e.g. `0.21.0`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.20.0"}
+{"status":"ok","service":"threatforge","version":"0.21.0"}
 ```
 
 The API and UI will be available at:
@@ -770,7 +776,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.20.0 Community Preview**.
+ThreatForge Community is currently prepared for **v0.21.0 Community Preview**.
+ThreatForge v0.21.0 follows the real subdomains of each brand and finds the abandoned ones.
 ThreatForge v0.20.0 adds the two-factor sign-in, password recovery and alerts by e-mail for the team.
 ThreatForge v0.19.0 adds the SaaS mode, with the customers separated by the database.
 ThreatForge v0.18.0 adds the delivery of indicators to MISP.
@@ -824,7 +831,7 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | Two-factor sign-in and password recovery | Yes | Yes |
 | Signed webhooks | Yes | Yes |
 | Alerts by e-mail for the team of each organization | No | Yes |
-| Contracted domains of each customer and monthly billing report | No | Yes |
+| Monthly billing report of each customer | No | Yes |
 | Tenant isolation, RBAC, audit log, SSO-ready auth | Yes | Yes |
 | Exposure Monitoring (DRP): assets, findings, manual/authorized intake, dedup, server-side redaction | Yes | Yes |
 | Phishing page analysis, evidence, takedown notice draft and manual re-check | Yes | Yes |

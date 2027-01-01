@@ -1,6 +1,6 @@
-"""Domains of each customer: which ones are monitored, how many were contracted, the use of
-each month and the billing report. The contract is part of ThreatForge Enterprise; its rules
-are in the private package. Going above the contract blocks nothing: it is reported.
+"""Domains of each customer: which ones are monitored and the use of each month. The contract and
+the billing report are part of ThreatForge Enterprise: this module only reads and writes the
+tables, and the private package has the rules.
 
 What counts is each registered domain among the official ones of the brands that are not
 archived, once per customer. ``shop.brand.com`` is part of ``brand.com`` and does not count
@@ -8,8 +8,6 @@ apart. Look-alike domains that are found never count.
 """
 from __future__ import annotations
 
-import csv
-import io
 from collections.abc import Iterable
 
 from fastapi import HTTPException
@@ -101,53 +99,27 @@ def operator_view(db: Session, tenant_id: int) -> dict:
             "months": [{"month": m.month, "domains": m.domains, "contracted": m.contracted} for m in months]}
 
 
-def report(db: Session, month: str | None = None) -> dict:
-    """Use and amounts of every customer in a month. ``None`` is the current one."""
-    package = rules()
+def _billing():
+    package = getattr(enterprise_adapter.load_saas(), "billing", None)
     if package is None:
         raise HTTPException(status_code=402, detail="The billing report is part of ThreatForge Enterprise.")
-    current = package.month(utcnow())
+    return package
+
+
+def report(db: Session, month: str | None = None) -> dict:
+    """The measures of a month, or of the current one, sent to the private package."""
+    package = _billing()
+    current = rules().month(utcnow())
     month = month or current
-    customers, totals = [], {}
-    found = db.execute(select(TenantUsage, Tenant).join(Tenant, Tenant.id == TenantUsage.tenant_id)
-                       .where(TenantUsage.month == month).order_by(Tenant.name, Tenant.id))
-    for row, tenant in found:
-        amounts = package.bill(row.domains, row.contracted, row.price_cents, row.extra_cents)
-        customers.append({
-            "tenant_id": tenant.id, "name": tenant.name, "status": tenant.status, "domains": row.domains,
-            "names": row.names.split(",") if row.names else [], "contracted": row.contracted,
-            **{name: getattr(row, name) for name in _TERMS}, **amounts, "measured_at": row.measured_at})
-        if amounts["total_cents"] is not None:
-            totals[row.currency] = totals.get(row.currency, 0) + amounts["total_cents"]
-    months = set(db.scalars(select(TenantUsage.month).distinct())) | {current}
-    return {"month": month, "closed": month < current, "months": sorted(months, reverse=True),
-            "customers": customers, "totals": dict(sorted(totals.items())),
-            "without_price": sum(c["total_cents"] is None for c in customers)}
+    rows = db.execute(select(TenantUsage, Tenant).join(Tenant, Tenant.id == TenantUsage.tenant_id)
+                      .where(TenantUsage.month == month).order_by(Tenant.name, Tenant.id))
+    return package.report(
+        month, current=current, measured=list(db.scalars(select(TenantUsage.month).distinct())),
+        rows=[{"tenant_id": tenant.id, "name": tenant.name, "status": tenant.status, "domains": row.domains,
+               "names": row.names.split(",") if row.names else [], "contracted": row.contracted,
+               **{name: getattr(row, name) for name in _TERMS}, "measured_at": row.measured_at}
+              for row, tenant in rows])
 
 
-def _cell(text: str) -> str:
-    """A name typed by someone must not become a formula in the spreadsheet."""
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
-
-def report_csv(data: dict, *, comma: bool) -> str:
-    """``comma`` is for spreadsheets of countries that write 49,90."""
-    def money(cents):
-        if cents is None:
-            return ""
-        return f"{cents // 100}{',' if comma else '.'}{cents % 100:02d}"
-
-    out = io.StringIO()
-    sheet = csv.writer(out, delimiter=";" if comma else ",")
-    sheet.writerow(["month", "closed", "customer_id", "customer", "status", "contracted_domains", "domains_used",
-                    "extra_domains", "currency", "price_per_domain", "price_per_extra_domain", "contracted_amount",
-                    "extra_amount", "total", "last_measured_utc", "domains"])
-    for c in data["customers"]:
-        each_extra = c["price_cents"] if c["extra_cents"] is None else c["extra_cents"]
-        sheet.writerow([
-            data["month"], "yes" if data["closed"] else "no", c["tenant_id"], _cell(c["name"]), c["status"],
-            "" if c["contracted"] is None else c["contracted"], c["domains"], c["extra"], c["currency"] or "",
-            money(c["price_cents"]), money(each_extra), money(c["contracted_cents"]),
-            money(c["extra_total_cents"]), money(c["total_cents"]),
-            c["measured_at"].strftime("%Y-%m-%d %H:%M"), " ".join(c["names"])])
-    return "\ufeff" + out.getvalue()  # the mark makes Excel read accents correctly
+def spreadsheet(data: dict, *, comma: bool) -> str:
+    return _billing().spreadsheet(data, comma=comma)

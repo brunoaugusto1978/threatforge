@@ -60,7 +60,7 @@ Findings marked as false positive or with a takedown requested do not alert.
 
 Each monitoring run also follows the real subdomains of the official domains. **Brands →
 Subdomains** lists them, and **Search now** does it on demand in every edition. They are part of
-the domain and are never charged.
+the domain and do not count apart.
 
 - They are found in public certificates (`crt.sh`), and no name is guessed. A subdomain that never
   had a certificate of its own, or that uses a `*.` certificate, may not appear. Register it in the
