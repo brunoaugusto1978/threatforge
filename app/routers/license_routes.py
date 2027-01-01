@@ -7,7 +7,7 @@ signature, keys, or file paths.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app import audit, config, enterprise_adapter, features, license_limits
@@ -89,10 +89,16 @@ def license_capabilities(_principal: Principal = Depends(require_viewer)):
     return license_capabilities_view()
 
 
-@router.get("/notice", dependencies=[Depends(require_admin)])
-def license_notice():
+def _only_the_provider(principal: Principal) -> bool:
+    """In SaaS mode the license belongs to whoever runs the service, not to the customer."""
+    return config.SAAS_MODE and not principal.is_operator
+
+
+@router.get("/notice")
+def license_notice(principal: Principal = Depends(require_admin)):
     """Expiry warning for administrators. No license identifiers or limits."""
-    notice = license_limits.expiry_notice(enterprise_adapter.get_enterprise_status())
+    status = {} if _only_the_provider(principal) else enterprise_adapter.get_enterprise_status()
+    notice = license_limits.expiry_notice(status)
     notice["contact"] = config.THREATFORGE_ENTERPRISE_CONTACT_EMAIL
     return notice
 
@@ -101,6 +107,8 @@ def license_notice():
 def license_status(request: Request,
                    db: Session = Depends(get_db),
                    principal: Principal = Depends(require_admin)):
+    if _only_the_provider(principal):
+        raise HTTPException(status_code=403, detail="Access restricted to platform operators.")
     view = license_status_view()
     view["usage"] = {"active_tenants": license_limits.active_tenants(db),
                      "active_users": license_limits.active_users(db)}

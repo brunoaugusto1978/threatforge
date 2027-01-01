@@ -38,6 +38,37 @@ class Tenant(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class TenantContract(Base):
+    """How many domains a customer contracted and their monthly price. Money is in cents."""
+    __tablename__ = "tenant_contract"
+
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    domains: Mapped[int] = mapped_column(Integer)
+    price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extra_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)  # empty: same as price_cents
+    currency: Mapped[str] = mapped_column(String(3), default="BRL")
+    updated_by: Mapped[str] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class TenantUsage(Base):
+    """The most domains that a customer had at the same time in a month (``2027-01``, UTC), which
+    ones, and the contract that was valid in that month."""
+    __tablename__ = "tenant_usage"
+
+    tenant_id: Mapped[int] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    domains: Mapped[int] = mapped_column(Integer)
+    names: Mapped[str] = mapped_column(Text, default="")
+    contracted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    extra_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class TenantInvite(Base):
     """Tenant access invitation. Token is stored as a hash; single use."""
     __tablename__ = "tenant_invites"

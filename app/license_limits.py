@@ -57,13 +57,17 @@ def active_tenants(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(Tenant).where(Tenant.status == "active")) or 0
 
 
+def lock(db: Session) -> None:
+    """Two simultaneous registrations must not take the same last seat."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+
+
 def _ensure(db: Session, name: str, count, label: str) -> None:
     limit = _limit(name)
     if limit is None:
         return
-    if db.get_bind().dialect.name == "postgresql":
-        # Two simultaneous registrations must not take the same last seat.
-        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+    lock(db)
     with tenant_guard.platform(db):  # the license covers the whole installation
         used = count(db)
     if used >= limit and _licensed() is None:

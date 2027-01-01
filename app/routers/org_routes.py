@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, sectors
+from app import audit, config, contracts, sectors
 from app.auth import (
     Principal,
     current_tenant_id,
@@ -111,6 +111,12 @@ def upsert_organization(payload: OrganizationIn, request: Request,
             dependencies=[Depends(require_viewer)])
 def get_organization(db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
     return _org(db, tid)
+
+
+@router.get("/organization/domains", dependencies=[Depends(require_viewer)])
+def organization_domains(db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
+    """The monitored domains of this organization, and how many were contracted."""
+    return contracts.view(db, tid)
 
 
 @router.put("/setup/scope", response_model=OrganizationOut)

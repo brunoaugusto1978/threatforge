@@ -824,6 +824,7 @@ and activating a license (see [`docs/ENTERPRISE_INSTALL.md`](docs/ENTERPRISE_INS
 | Two-factor sign-in and password recovery | Yes | Yes |
 | Signed webhooks | Yes | Yes |
 | Alerts by e-mail for the team of each organization | No | Yes |
+| Contracted domains of each customer and monthly billing report | No | Yes |
 | Tenant isolation, RBAC, audit log, SSO-ready auth | Yes | Yes |
 | Exposure Monitoring (DRP): assets, findings, manual/authorized intake, dedup, server-side redaction | Yes | Yes |
 | Phishing page analysis, evidence, takedown notice draft and manual re-check | Yes | Yes |

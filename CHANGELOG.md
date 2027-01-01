@@ -10,6 +10,20 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 
 ## [Unreleased]
 
+### Added
+
+- The domains of a customer are registered together with it, and appear in the list of tenants and
+  in **Organization** ([`docs/DOMAINS.md`](docs/DOMAINS.md)).
+- With Enterprise, the contracted domains and prices of each customer, and a monthly billing report
+  with the extra domains and a CSV file. Nothing is blocked above the contract. Migration
+  `20270102_01_contract`.
+
+### Changed
+
+- The name of a brand is found correctly when only a subdomain with a less common ending is
+  registered: `shop.brand.com.mx` searched for `shop`, and now searches for `brand`.
+- In SaaS mode, a customer no longer sees the license of the installation.
+
 ### Planned
 
 - Automated dark/deep-web feeds.

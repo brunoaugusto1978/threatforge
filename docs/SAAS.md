@@ -4,8 +4,8 @@ For one installation that serves several customers over the internet. It is part
 Enterprise and needs the package and a license: Community serves one organization. An
 installation that belongs to one company does not need it.
 
-> **Not ready for real customers yet.** Still missing: resources per customer, and export and
-> deletion of a customer. Use it to prepare and test the environment.
+> **Not ready for real customers yet.** Still missing: export and deletion of a
+> customer. Use it to prepare and test the environment.
 
 ## What changes
 
@@ -18,6 +18,7 @@ installation that belongs to one company does not need it.
 - **The alert channels of the server are silent.** `SMTP_TO`, `TELEGRAM_CHAT_ID` and
   `ALERT_WEBHOOK_URL` would mix the alerts of all customers. Each customer uses its
   [webhooks](WEBHOOKS.md) and [alerts by e-mail](EMAIL_ALERTS.md). Invitations by e-mail continue.
+- **Each customer has its contracted domains, and a monthly billing report** ([`DOMAINS.md`](DOMAINS.md)).
 - **Two-factor sign-in is mandatory** for people ([`ACCOUNT_SECURITY.md`](ACCOUNT_SECURITY.md)).
 - **The first operator comes from the environment**, not from the public screen.
 

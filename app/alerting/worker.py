@@ -7,7 +7,7 @@ import time
 
 from sqlalchemy import select
 
-from app import saas, tenant_guard, vault
+from app import contracts, saas, tenant_guard, vault
 from app.alerting import email_alerts, service
 from app.collection import healthcheck
 from app.integrations import passwords
@@ -59,6 +59,8 @@ def main() -> int:
                 with SessionLocal() as db:
                     service.purge(db)
                     passwords.purge(db)
+                    db.commit()
+                    contracts.record_month(db)
                     db.commit()
                 last_purge = time.monotonic()
         except Exception as exc:
