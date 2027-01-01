@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app import audit, evidence_store, features
 from app.alerts import mark_alerted, queue_finding_event, send_finding_alert
 from app.auth import Principal, current_tenant_id, require_admin, require_analyst, require_viewer
-from app.brand import monitor, pages
+from app.brand import monitor, pages, subdomains
 from app.brand.discovery import SourceError
 from app.brand.scanner import scan_brand
 from app.brand.scoring import score_finding
@@ -233,6 +233,25 @@ def scan(brand_id: int, request: Request, deep: bool = True,
                  request=request,
                  detail={"deep": deep, "new_findings": result.get("new_findings"),
                          "alerts_sent": result["alerts_sent"]})
+    return result
+
+
+@router.get("/{brand_id}/subdomains")
+def list_subdomains(brand_id: int, db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
+    """Real subdomains of the brand. To ignore one: ``PATCH /surface/assets/{id}``."""
+    return subdomains.view(db, _owned_brand(db, brand_id, tid))
+
+
+@router.post("/{brand_id}/subdomains/scan")
+def scan_subdomains(brand_id: int, request: Request, db: Session = Depends(get_db),
+                    principal: Principal = Depends(require_analyst), tid: int = Depends(current_tenant_id)):
+    brand = _owned_brand(db, brand_id, tid)
+    if brand.status == "archived":
+        raise HTTPException(status_code=422, detail="Brand is archived; unarchive to scan.")
+    result = subdomains.scan(db, brand_id, seconds=subdomains.MANUAL_SECONDS)
+    audit.record(db, actor=principal.subject, actor_role=principal.role, tenant_id=tid,
+                 operator_user_id=principal.user_id, action="brand.subdomain_scan", target_type="brand",
+                 target_id=brand_id, request=request, detail=result)
     return result
 
 

@@ -56,6 +56,27 @@ At or above `ALERT_MIN_VERDICT`, once for each fact (`reason` in the webhook):
 
 Findings marked as false positive or with a takedown requested do not alert.
 
+## Real subdomains
+
+Each monitoring run also follows the real subdomains of the official domains. **Brands →
+Subdomains** lists them, and **Search now** does it on demand in every edition. They are part of
+the domain and are never charged.
+
+- They are found in public certificates (`crt.sh`), and no name is guessed. A subdomain that never
+  had a certificate of its own, or that uses a `*.` certificate, may not appear. Register it in the
+  official domains of the brand to follow it.
+- **Abandoned**: the name is an alias (CNAME) of an address outside the domain that does not exist,
+  such as a cancelled cloud service. If that service lets anybody take the name, a stranger can
+  publish in your address. ThreatForge does not test whether it can be taken. Remove the DNS
+  record, or select **Ignore**.
+- Services that still answer in DNS after they were cancelled are not detected.
+- The first complete search only records what exists. After it, each new subdomain is alerted once.
+  An abandoned one is alerted from the first search.
+- Up to 3,000 names of each domain are checked in one search.
+
+Webhooks and alert e-mails that already exist keep the events chosen before. To receive
+`subdomain.abandoned` and `subdomain.discovered`, select them in **Integrations**.
+
 ## Turn on
 
 1. Start the service with the `brands` profile of `docker-compose.enterprise.yml`:

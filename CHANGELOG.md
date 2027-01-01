@@ -18,6 +18,11 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
   with the extra domains and a CSV file. Nothing is blocked above the contract. Migration
   `20270102_01_contract`.
 
+- The monitoring follows the real subdomains of each brand and alerts when a new one appears or one
+  is abandoned ([`docs/BRAND_MONITORING.md`](docs/BRAND_MONITORING.md)). They are never charged.
+- The list of domain endings is updated once a week, without a new version. Migration
+  `20270103_01_suffix`.
+
 ### Changed
 
 - The name of a brand is found correctly when only a subdomain with a less common ending is

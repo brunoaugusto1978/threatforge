@@ -28,6 +28,11 @@ A subdomain is part of its domain. The registered domain is found with a copy of
 [Public Suffix List](https://publicsuffix.org), so `city.sp.gov.br` or `brand.vercel.app`, which
 have an owner of their own, count as one domain each.
 
+The `webhook-worker` downloads that list once a week from `publicsuffix.org`, and every service uses
+the new one in up to 10 minutes. Nothing is sent. Without network, or if the file looks wrong, the
+last good list stays in use. `THREATFORGE_PUBLIC_SUFFIX_UPDATES=false` turns it off. A month that
+is over never changes because of a new list.
+
 ## Contract
 
 In **Tenants → Domains**: contracted domains, price of each one in a month, price of each extra one

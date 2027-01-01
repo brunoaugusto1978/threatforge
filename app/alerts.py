@@ -156,6 +156,28 @@ def queue_finding_event(db, brand: Brand, f: BrandFinding, *, reason: str = "new
         data={**_summary(brand, f), "domain": f.domain, "reason": reason, "factors": f.score_factors or []})
 
 
+def queue_subdomain_event(db, brand: Brand, kind: str, data: dict, now) -> int:
+    """``subdomain.abandoned`` or ``subdomain.discovered``. The caller commits."""
+    return webhooks.emit(db, tenant_id=brand.tenant_id, event_type=kind,
+                         key=f"{brand.id}:{data.get('host') or data.get('domain')}:{now.isoformat()}",
+                         data={"brand": brand.name, **data})
+
+
+def send_subdomain_alert(brand: Brand, kind: str, data: dict) -> None:
+    """The channels of the server, best-effort."""
+    if kind == "subdomain.abandoned":
+        title = "Abandoned subdomain"
+        text = (f"{_defang(data['host'])} points to {_defang(data['points_to'])}, which does not exist. Remove the DNS "
+                "record if it is no longer used: somebody else may be able to take that address.")
+    else:
+        title = "New subdomain"
+        more = data["count"] - len(data["hosts"][:10])
+        text = ", ".join(_defang(h) for h in data["hosts"][:10]) + (f" and {more} more" if more else "")
+    _telegram(f"<b>ThreatForge — {title}</b>\nBrand: <b>{escape(brand.name)}</b>\n{escape(text)}")
+    _webhook({"type": kind, "brand": brand.name, **data})
+    _email(f"[ThreatForge] {title}: {brand.name}", f"Brand: {brand.name}\n\n{text}")
+
+
 def queue_vip_event(db, asset: MonitoredAsset, identity: CredentialIdentity, *, resend: bool = False) -> int:
     """Same content as the VIP alert: never a password. The caller commits."""
     suffix = utcnow().isoformat() if resend else identity.leak_count
