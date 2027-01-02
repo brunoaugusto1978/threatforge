@@ -10,6 +10,7 @@ Covers the first backend slice:
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
+from tests._setup import setup_code
 
 
 def _pw(label: str) -> str:
@@ -49,7 +50,7 @@ def _platform_operator_client(setup_client):
     password = _pw("Operator")
     r = setup_client.post("/setup/operator", json={
         "email": email,
-        "password": password,
+        "password": password, "setup_code": setup_code(),
     })
     assert r.status_code in (200, 201), r.text
 

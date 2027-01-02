@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, contracts, customer_data, features, invites, license_limits
+from app import audit, contracts, customer_data, features, invites, license_limits, mailer
 from app.auth import (
     Principal,
     operator_can_access_tenant,
@@ -369,9 +369,20 @@ def list_invites(tenant_id: int, db: Session = Depends(get_db),
 def create_or_resend_invite(tenant_id: int, payload: InviteCreate, request: Request,
                             db: Session = Depends(get_db),
                             principal: Principal = Depends(require_operator)):
-    # support can resend an invitation to the customer admin for the assigned tenant
     tenant = _assert_tenant_access(db, principal, tenant_id)
     other = db.query(User).filter(User.email == payload.email).first()
+    # Who has the link chooses the password, so support must not obtain more access than it has.
+    resend = principal.operator_role != "platform_admin" and payload.role == "admin"
+    if principal.operator_role == "support_viewer":
+        raise HTTPException(status_code=403, detail="Read-only support cannot invite.")
+    if resend:
+        waiting = other is not None and not other.is_active and other.role == "admin" and db.scalar(
+            select(TenantInvite.id).where(TenantInvite.tenant_id == tenant_id, TenantInvite.email == payload.email,
+                                          TenantInvite.role == "admin").limit(1)) is not None
+        if not waiting:
+            raise HTTPException(status_code=403, detail="Only a Platform Admin can invite an administrator.")
+        if not mailer.smtp_configured():
+            raise HTTPException(status_code=409, detail="Without e-mail, a Platform Admin must send this invitation.")
     if other is not None and other.tenant_id not in (None, tenant_id):
         raise HTTPException(status_code=409, detail="E-mail já pertence a outro tenant.")
     # Who has the link chooses the password, so it must not open an account that is not the invited one.
@@ -384,7 +395,7 @@ def create_or_resend_invite(tenant_id: int, payload: InviteCreate, request: Requ
     inv = invites.create_invite(db, tenant=tenant, email=payload.email, role=payload.role,
                                 user=other, invited_by=principal.subject, request=request)
     return {"invite_id": inv["invite"].id, "email": payload.email,
-            "invite_link": inv["link"], "email_sent": inv["email_sent"]}
+            "invite_link": None if resend else inv["link"], "email_sent": inv["email_sent"]}
 
 
 @router.post("/tenants/{tenant_id}/invites/{invite_id}/revoke", status_code=204)

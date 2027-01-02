@@ -152,6 +152,39 @@ def _b64url_decode(s: str) -> bytes:
     return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 
 
+MIN_SECRET = 16
+_EXAMPLE = "change-this"  # how every value to replace starts in .env.example
+
+
+def secret_problems() -> list[str]:
+    """Secrets that other people know or can guess. Never includes a value."""
+    found = [f"{name} still has the value of .env.example" for name, value in
+             (("API_KEY", config.API_KEY), ("JWT_SECRET", config.JWT_SECRET)) if value.startswith(_EXAMPLE)]
+    found += [f"{name} needs at least {MIN_SECRET} characters" for name, value in
+              (("API_KEY", config.API_KEY), ("JWT_SECRET", config.JWT_SECRET)) if 0 < len(value) < MIN_SECRET]
+    return list(dict.fromkeys(found)) or ([] if config.JWT_SECRET else ["JWT_SECRET is not configured"])
+
+
+def check_secrets_at_startup() -> None:
+    """Whoever knows one of them signs in as the administrator."""
+    found = secret_problems()
+    if found:
+        raise RuntimeError("ThreatForge cannot start: " + "; ".join(found)
+                           + ". Generate each one with: openssl rand -hex 32")
+
+
+def setup_code() -> str:
+    """Proves that who creates the first operator can read the log of the server."""
+    digest = hmac.new(_secret(), b"threatforge-setup-v1", hashlib.sha256).digest()
+    code = base64.b32encode(digest).decode()[:12]
+    return "-".join((code[:4], code[4:8], code[8:]))
+
+
+def setup_code_matches(value: str) -> bool:
+    typed = re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
+    return hmac.compare_digest(typed.encode(), setup_code().replace("-", "").encode())
+
+
 def _secret() -> bytes:
     if not config.JWT_SECRET:
         raise RuntimeError("JWT_SECRET is not configured")

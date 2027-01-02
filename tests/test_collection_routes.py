@@ -8,6 +8,7 @@ from app.collection.contracts import (
     ProviderHealth,
     ProviderIdentity,
 )
+from tests._setup import setup_code
 
 
 def _pw(label: str) -> str:
@@ -177,7 +178,7 @@ def test_direct_id_access_is_tenant_scoped(fresh_app, monkeypatch, tmp_path):
     op = fresh_app
     assert op.post(
         "/setup/operator",
-        json={"email": "op@plat.com", "password": _pw("Operator")},
+        json={"email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code()},
     ).status_code == 201
     a = _create_admin(op, "Tenant A", "a@test.com")
     b = _create_admin(op, "Tenant B", "b@test.com")
@@ -377,7 +378,7 @@ def test_source_verification_status_is_tenant_scoped(fresh_app, monkeypatch, tmp
     op = fresh_app
     assert op.post(
         "/setup/operator",
-        json={"email": "op@plat.com", "password": _pw("Operator")},
+        json={"email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code()},
     ).status_code == 201
     tenant_a = _create_admin(op, "Tenant A", "verify-a@test.com")
     tenant_b = _create_admin(op, "Tenant B", "verify-b@test.com")

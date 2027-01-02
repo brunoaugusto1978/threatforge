@@ -4,7 +4,14 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import account, audit, config, license_limits, mailer, mfa, qr, tenant_guard, throttle
-from app.auth import Principal, current_tenant_id, ensure_tenant_active, get_identity, require_admin
+from app.auth import (
+    Principal,
+    current_tenant_id,
+    ensure_tenant_active,
+    get_identity,
+    require_admin,
+    signed_out_key,
+)
 from app.database import get_db
 from app.models import User, UserMfa, utcnow
 from app.schemas import (
@@ -23,6 +30,7 @@ from app.schemas import (
 )
 from app.security import (
     create_token,
+    decode_token,
     generate_password,
     hash_password,
     hash_secret,
@@ -110,6 +118,10 @@ def login(payload: LoginRequest, request: Request, response: Response,
 @router.post("/auth/logout")
 def logout(request: Request, response: Response,
            principal: Principal = Depends(get_identity), db: Session = Depends(get_db)):
+    session = decode_token(request.cookies.get(config.COOKIE_NAME) or "")
+    if principal.kind == "user" and session:
+        throttle.mark(db, signed_out_key(session))  # a copy of the cookie stops working too
+        db.commit()
     response.delete_cookie(config.COOKIE_NAME, path="/")
     audit.record(db, actor=principal.subject, actor_role=principal.role,
                  tenant_id=principal.tenant_id, action="auth.logout", request=request)

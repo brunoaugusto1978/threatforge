@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, contracts, sectors
+from app import audit, config, contracts, license_limits, sectors, throttle
 from app.auth import (
     Principal,
     current_tenant_id,
@@ -31,7 +31,7 @@ from app.schemas import (
     TenantSetupStatus,
     ThreatProfileResult,
 )
-from app.security import create_token, hash_password
+from app.security import create_token, hash_password, setup_code_matches
 
 router = APIRouter(tags=["organization"])
 
@@ -59,6 +59,14 @@ def bootstrap_operator(payload: AdminBootstrap, request: Request, response: Resp
     if config.SAAS_MODE:
         raise HTTPException(status_code=403, detail=(
             "Set BOOTSTRAP_OPERATOR_EMAIL and BOOTSTRAP_OPERATOR_PASSWORD to create the first operator."))
+    if _user_count(db) > 0:
+        raise HTTPException(status_code=409, detail="Platform already initialized.")
+    throttle.check(db, ("setup", 20, 300))
+    if not setup_code_matches(payload.setup_code):
+        raise HTTPException(status_code=403, detail=(
+            "The setup code is not valid. It is in the log of the server: docker compose logs api | grep 'Setup code'"))
+    throttle.clear(db, "setup")
+    license_limits.lock(db)  # two people at the same time must not both become the operator
     if _user_count(db) > 0:
         raise HTTPException(status_code=409, detail="Platform already initialized.")
     op = User(email=payload.email, hashed_password=hash_password(payload.password),
@@ -192,7 +200,7 @@ def list_seeds(status: str | None = None, scope: str | None = None, limit: int =
         stmt = stmt.where(MonitoringSeed.status == status)
     if scope:
         stmt = stmt.where(MonitoringSeed.scope == scope)
-    return list(db.scalars(stmt.limit(min(limit, 5000))))
+    return list(db.scalars(stmt.limit(max(1, min(limit, 5000)))))
 
 
 # ---------- Reabrir / finalizar ----------
@@ -248,4 +256,4 @@ def list_audit(action: str | None = None, actor: str | None = None, limit: int =
         stmt = stmt.where(AuditLog.action == action)
     if actor:
         stmt = stmt.where(AuditLog.actor == actor)
-    return list(db.scalars(stmt.limit(min(limit, 1000))))
+    return list(db.scalars(stmt.limit(max(1, min(limit, 1000)))))

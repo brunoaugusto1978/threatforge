@@ -44,10 +44,12 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TO: ${SMTP_TO:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMTP_TLS_VERIFY: ${SMTP_TLS_VERIFY:-true}
       THREATFORGE_COLLECTION_ORIGIN: ${THREATFORGE_COLLECTION_ORIGIN:-}
       THREATFORGE_GLOBALPING_TOKEN: ${THREATFORGE_GLOBALPING_TOKEN:-}
       THREATFORGE_VAULT_KEY_FILE: /run/secrets/threatforge-vault.key
       THREATFORGE_WEBHOOK_ALLOWED_NETWORKS: ${THREATFORGE_WEBHOOK_ALLOWED_NETWORKS:-}
+      EXPOSURE_PII_MASKING: ${EXPOSURE_PII_MASKING:-off}
       EVIDENCE_STORAGE_BACKEND: ${EVIDENCE_STORAGE_BACKEND:-local}
       EVIDENCE_STORAGE_DIR: ${EVIDENCE_STORAGE_DIR:-/data/evidence}
       EVIDENCE_MAX_BYTES: ${EVIDENCE_MAX_BYTES:-26214400}
@@ -55,7 +57,8 @@ services:
       - evidence_data:/data/evidence
       - ${THREATFORGE_VAULT_KEY_HOST_FILE:-/dev/null}:/run/secrets/threatforge-vault.key:ro
     ports:
-      - "8000:8000"
+      # only this computer. To open it to the network, read "Access from other computers" in the README.
+      - "${THREATFORGE_BIND:-127.0.0.1}:8000:8000"
     depends_on:
       db:
         condition: service_healthy

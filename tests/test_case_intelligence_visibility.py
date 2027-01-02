@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from tests._setup import setup_code
 
 
 def _pw(label: str) -> str:
@@ -185,7 +186,7 @@ def test_case_correlation_summary_is_tenant_scoped(fresh_app):
     op = fresh_app
     assert op.post(
         "/setup/operator",
-        json={"email": "op@plat.com", "password": _pw("Operator")},
+        json={"email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code()},
     ).status_code == 201
 
     tenant_clients = []

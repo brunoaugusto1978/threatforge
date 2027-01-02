@@ -90,7 +90,7 @@ def search_techniques(q: str, limit: int = 20, db: Session = Depends(get_db)):
                 func.lower(AttackTechnique.technique_id).like(pattern),
             )
         )
-        .limit(min(limit, 100))
+        .limit(max(1, min(limit, 100)))
     )
     return [
         {"technique_id": t.technique_id, "name": t.name, "tactics": t.tactics, "url": t.url}

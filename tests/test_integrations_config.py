@@ -27,6 +27,7 @@ Isolation: uses ``fresh_app`` / ``tenant_admin_client`` from :mod:`conftest`
 from __future__ import annotations
 
 import pytest
+from tests._setup import setup_code
 
 
 def _pw(label: str) -> str:
@@ -632,7 +633,7 @@ def test_viewer_cannot_configure_even_when_licensed(fresh_app, monkeypatch):
     op = fresh_app
     assert op.post("/setup/operator",
                    json={"email": "op@plat.com",
-                         "password": _pw("Operator")}).status_code == 201
+                         "password": _pw("Operator"), "setup_code": setup_code()}).status_code == 201
     assert op.post("/tenants", json={
         "name": "Tenant Test",
         "admin_email": "admin@test.com",
@@ -677,7 +678,7 @@ def test_tenant_isolation_a_cannot_see_or_overwrite_b(fresh_app, monkeypatch):
     _enable(monkeypatch, "integration.misp")
     op = fresh_app
     assert op.post("/setup/operator", json={
-        "email": "op@plat.com", "password": _pw("Operator"),
+        "email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code(),
     }).status_code == 201
 
     admin_a = _create_tenant_admin(op, "Tenant A", "admin-a@test.com")
@@ -725,7 +726,7 @@ def test_tenant_isolation_test_endpoint_only_sees_own_row(fresh_app, monkeypatch
     _enable(monkeypatch, "integration.opencti")
     op = fresh_app
     assert op.post("/setup/operator", json={
-        "email": "op@plat.com", "password": _pw("Operator"),
+        "email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code(),
     }).status_code == 201
 
     admin_a = _create_tenant_admin(op, "Tenant A", "admin-a@test.com")

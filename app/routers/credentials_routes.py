@@ -104,7 +104,9 @@ def _dossier(db, tid, principal, ci) -> tuple:
     events = []
     for e in timeline.collect(db, tid, ("identity", ci.id), 200):
         ts = e.get("ts")
-        events.append({**e, "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts})
+        events.append({**e, "title": ing.mask_text(e.get("title"), principal.effective_role(),
+                                                   config.EXPOSURE_PII_MASKING),
+                       "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts})
     return ident, findings, related, events
 
 

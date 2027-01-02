@@ -14,7 +14,7 @@ from email.message import EmailMessage
 
 import httpx
 
-from app import config
+from app import config, mailer
 from app.alerting import service as webhooks
 from app.models import Brand, BrandFinding, CredentialIdentity, MonitoredAsset, utcnow
 
@@ -104,7 +104,7 @@ def _email(subject: str, body: str) -> None:
     try:
         with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20.0) as server:
             if config.SMTP_STARTTLS:
-                server.starttls()
+                server.starttls(context=mailer.tls_context())
             if config.SMTP_USER:
                 server.login(config.SMTP_USER, config.SMTP_PASSWORD)
             server.send_message(msg)

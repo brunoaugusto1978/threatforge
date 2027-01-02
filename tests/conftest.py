@@ -30,6 +30,7 @@ import sys
 
 import dotenv
 import pytest
+from tests._setup import setup_code
 
 # The suite must behave the same on a machine that runs a real installation. Without
 # this, `app.config` reads its .env and the tests send real e-mails and alerts.
@@ -136,7 +137,7 @@ def tenant_admin_client(fresh_app):
     op = fresh_app
     r = op.post(
         "/setup/operator",
-        json={"email": "op@plat.com", "password": _pw("Operator")},
+        json={"email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code()},
     )
     assert r.status_code == 201, r.text
 

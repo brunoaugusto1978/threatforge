@@ -258,8 +258,8 @@ Role = Literal["admin", "analyst", "viewer"]
 
 
 class LoginRequest(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=255)
+    password: str = Field(max_length=1024)
     code: str | None = Field(default=None, max_length=40)  # authenticator app or recovery code
 
 
@@ -451,6 +451,7 @@ class TenantSetupStatus(BaseModel):
 class AdminBootstrap(BaseModel):
     email: str
     password: str
+    setup_code: str = Field(default="", max_length=40)
 
     @field_validator("email")
     @classmethod

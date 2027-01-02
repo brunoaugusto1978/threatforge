@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app import audit, config
 from app.models import AuthAttempt, utcnow
 
-KEEP = timedelta(days=1)
+KEEP = max(timedelta(days=1), timedelta(seconds=config.JWT_TTL_SECONDS))  # also how long a sign-out is remembered
 
 
 def _digest(key: str) -> str:
@@ -45,6 +45,15 @@ def allow(db: Session, *rules: tuple[str, int, int]) -> bool:
 def check(db: Session, *rules: tuple[str, int, int]) -> None:
     if not allow(db, *rules):
         raise HTTPException(status_code=429, detail="Too many attempts. Wait a few minutes.")
+
+
+def mark(db: Session, key: str) -> None:
+    """Remember a fact for :data:`KEEP`. The caller commits."""
+    db.add(AuthAttempt(key=_digest(key), created_at=utcnow()))
+
+
+def seen(db: Session, key: str) -> bool:
+    return db.scalar(select(AuthAttempt.id).where(AuthAttempt.key == _digest(key)).limit(1)) is not None
 
 
 def clear(db: Session, *keys: str) -> None:

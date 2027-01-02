@@ -324,7 +324,8 @@ async function doCreateAdmin(e) {
   e.preventDefault();
   $("#adminErr").textContent = "";
   try {
-    await api("POST", "/setup/operator", { email: $("#caEmail").value, password: $("#caPass").value });
+    await api("POST", "/setup/operator", { email: $("#caEmail").value,
+      password: $("#caPass").value, setup_code: $("#caCode").value });
     toast("Operator created");
     await boot();
   } catch (err) { $("#adminErr").textContent = err.message; }

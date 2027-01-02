@@ -11,7 +11,7 @@ DATABASE_URL: str = os.environ.get("DATABASE_URL", "sqlite:///./threatforge.db")
 
 # Single source of truth for the app/service version (FastAPI docs, /health, etc).
 # Keep this in sync with the release tag; do not hardcode the version elsewhere.
-APP_VERSION: str = "0.22.0"
+APP_VERSION: str = "0.22.1"
 
 # One installation for several customers over the internet. See app/saas.py.
 SAAS_MODE: bool = os.environ.get("THREATFORGE_SAAS_MODE", "false").strip().lower() == "true"
@@ -88,6 +88,8 @@ SMTP_TO: list[str] = [
     e.strip() for e in os.environ.get("SMTP_TO", "").split(",") if e.strip()
 ]
 SMTP_STARTTLS: bool = os.environ.get("SMTP_STARTTLS", "true").lower() == "true"
+# Only for an internal server with its own certificate: anyone in the middle can read the password.
+SMTP_TLS_VERIFY: bool = os.environ.get("SMTP_TLS_VERIFY", "true").strip().lower() != "false"
 
 
 # --- Evidence attachments ---

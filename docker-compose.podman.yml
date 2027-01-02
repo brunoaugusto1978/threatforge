@@ -5,12 +5,13 @@
 services:
   db:
     network_mode: host
-    # postgres passa a escutar em localhost:5432 do host
+    # in the network of the host, PostgreSQL would answer to other computers
+    command: ["postgres", "-c", "listen_addresses=localhost"]
 
   api:
     network_mode: host
-    # em rede host o mapeamento de "ports" é ignorado: a API escuta
-    # diretamente em localhost:8000 do host
+    # "ports" has no effect in the network of the host, so the address is chosen here
+    command: ["uvicorn", "app.main:app", "--host", "${THREATFORGE_BIND:-127.0.0.1}", "--port", "8000"]
     environment:
       API_KEY: ${API_KEY}
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@localhost:5432/threatforge
@@ -35,3 +36,4 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TO: ${SMTP_TO:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMTP_TLS_VERIFY: ${SMTP_TLS_VERIFY:-true}

@@ -108,3 +108,65 @@ jobs:
 
       - name: Run the suite on PostgreSQL
         run: TEST_DATABASE_URL="$DATABASE_URL" python -m pytest -q tests
+
+  docker-install:
+    name: New installation with Docker Compose
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Refuse the secrets of the example
+        run: |
+          cp .env.example .env
+          docker compose build api
+          if docker compose run --rm --no-deps -e DATABASE_URL=sqlite:////tmp/x.db api python -c "import app.main" > out.txt 2>&1; then
+            cat out.txt; exit 1
+          fi
+          grep "still has the value of .env.example" out.txt
+          rm .env
+
+      - name: Follow the README
+        run: |
+          sh scripts/init-env.sh
+          docker compose up -d --build --wait --wait-timeout 180 api
+          curl -fsS http://localhost:8000/health
+
+      - name: Answer only to this computer
+        run: docker compose port api 8000 | grep '^127.0.0.1:'
+
+      - name: Create the first operator only with the setup code
+        run: |
+          code="$(docker compose logs api | sed -n 's/.*Setup code: \([A-Z0-9-]*\).*/\1/p' | tail -1)"
+          test -n "$code"
+          create() {
+            curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+              -d "{\"email\":\"op@example.com\",\"password\":\"OnlyForThisTest1\",\"setup_code\":\"$1\"}" \
+              http://localhost:8000/setup/operator
+          }
+          test "$(create AAAA-AAAA-AAAA)" = 403
+          test "$(create "$code")" = 201
+          test "$(create "$code")" = 409
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+
+  dependencies:
+    name: Dependencies with known vulnerabilities
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Audit
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt

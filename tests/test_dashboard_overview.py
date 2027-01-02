@@ -22,6 +22,7 @@ the suite.
 from __future__ import annotations
 
 from pathlib import Path
+from tests._setup import setup_code
 
 
 def _pw(label: str) -> str:
@@ -484,7 +485,7 @@ def test_overview_requires_authentication(tenant_admin_client):
 def test_overview_viewer_role_can_read(fresh_app):
     op = fresh_app
     assert op.post("/setup/operator", json={
-        "email": "op@plat.com", "password": _pw("Operator"),
+        "email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code(),
     }).status_code == 201
     assert op.post("/tenants", json={
         "name": "Tenant Test", "admin_email": "admin@test.com",
@@ -520,7 +521,7 @@ def test_overview_viewer_role_can_read(fresh_app):
 def test_overview_is_tenant_scoped(fresh_app):
     op = fresh_app
     assert op.post("/setup/operator", json={
-        "email": "op@plat.com", "password": _pw("Operator"),
+        "email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code(),
     }).status_code == 201
 
     admin_a = _create_tenant_admin(op, "Tenant A", "admin-a@test.com")

@@ -86,14 +86,35 @@ def mask_value(value, data_class: str, role: str, policy: str) -> str:
     return value
 
 
+_EMAIL_IN_TEXT = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,63}")
+
+
+def mask_text(text, role: str, policy: str, detail: dict | None = None):
+    """Mask the e-mails inside a title or a description, and the personal data of ``detail`` that it repeats."""
+    if not isinstance(text, str) or policy != "by_role" or role == "admin":
+        return text
+    for key, value in (detail if isinstance(detail, dict) else {}).items():
+        if classify(str(key)) == PII and isinstance(value, str) and len(value.strip()) > 2:
+            text = re.sub(re.escape(value.strip()), lambda _m, v=value.strip(): mask_value(v, PII, role, policy),
+                          text, flags=re.IGNORECASE)
+    return _EMAIL_IN_TEXT.sub(lambda m: _mask_email(m.group(0)), text)
+
+
+def mask_tree(value, role: str, policy: str, key: str = ""):
+    """Mask the personal data at any depth of lists and dictionaries, by the name of the field and in the texts."""
+    if policy != "by_role" or role == "admin":
+        return value
+    if isinstance(value, dict):
+        return {k: mask_tree(v, role, policy, str(k)) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [mask_tree(v, role, policy, key) for v in value]
+    if classify(key) == PII and isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return mask_value(value, PII, role, policy)
+    return mask_text(value, role, policy)
+
+
 def mask_detail(detail: dict, role: str, policy: str) -> dict:
-    if not isinstance(detail, dict):
-        return detail
-    out = {}
-    for k, v in detail.items():
-        cls = classify(k)
-        out[k] = mask_value(v, cls, role, policy) if isinstance(v, str) else v
-    return out
+    return mask_tree(detail, role, policy) if isinstance(detail, dict) else detail
 
 
 # ---------------------------------------------------------------------------
@@ -252,8 +273,8 @@ def parse_json_findings(text: str) -> Iterable[dict]:
     """Lista JSON de findings estruturados [{exposure_type, title, detail, ...}]."""
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as e:
-        yield {"_error": f"invalid json: {e.msg}", "_line": 0}
+    except (ValueError, RecursionError):
+        yield {"_error": "invalid json", "_line": 0}
         return
     if not isinstance(data, list):
         yield {"_error": "expected a JSON array", "_line": 0}

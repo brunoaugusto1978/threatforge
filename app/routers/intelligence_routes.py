@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import audit, features
+from app import audit, config, exposure_ingest as ing, features
 from app.auth import Principal, current_tenant_id, require_analyst, require_viewer
 from app.collection import service
 from app.database import get_db
@@ -549,7 +549,7 @@ def intelligence_events(
         },
     )
     return {
-        "items": items,
+        "items": ing.mask_tree(items, principal.effective_role(), config.EXPOSURE_PII_MASKING),
         "has_more": has_more,
         "next_before_id": next_before_id,
     }
@@ -581,4 +581,4 @@ def intelligence_event_detail(
         event_id,
         {"provider": event.provider, "source_id": event.source_id},
     )
-    return result
+    return ing.mask_tree(result, principal.effective_role(), config.EXPOSURE_PII_MASKING)
