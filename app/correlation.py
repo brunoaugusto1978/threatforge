@@ -32,7 +32,7 @@ def _tokens_domains(text) -> set[str]:
 
 
 def _emails(text) -> set[str]:
-    return set(re.findall(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}", _norm(text)))
+    return set(re.findall(r"[a-z0-9._%+\-]{1,64}@[a-z0-9.\-]+\.[a-z]{2,}", _norm(text)))
 
 
 def _blank_ids():

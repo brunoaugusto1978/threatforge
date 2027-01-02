@@ -86,7 +86,8 @@ def mask_value(value, data_class: str, role: str, policy: str) -> str:
     return value
 
 
-_EMAIL_IN_TEXT = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,63}")
+# The limit of 64 keeps the search fast in a long text without "@".
+_EMAIL_IN_TEXT = re.compile(r"[a-zA-Z0-9._%+\-]{1,64}@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,63}")
 
 
 def mask_text(text, role: str, policy: str, detail: dict | None = None):
@@ -94,7 +95,7 @@ def mask_text(text, role: str, policy: str, detail: dict | None = None):
     if not isinstance(text, str) or policy != "by_role" or role == "admin":
         return text
     for key, value in (detail if isinstance(detail, dict) else {}).items():
-        if classify(str(key)) == PII and isinstance(value, str) and len(value.strip()) > 2:
+        if classify(str(key)) == PII and isinstance(value, str) and 2 < len(value.strip()) <= 500:
             text = re.sub(re.escape(value.strip()), lambda _m, v=value.strip(): mask_value(v, PII, role, policy),
                           text, flags=re.IGNORECASE)
     return _EMAIL_IN_TEXT.sub(lambda m: _mask_email(m.group(0)), text)
