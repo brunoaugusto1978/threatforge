@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_collection_routes import _create_admin, _enable, _pw, _register_fake
+from tests._setup import setup_code
 
 TOKEN = "123456789:AAF-only-for-this-test-xyz"
 
@@ -25,7 +26,7 @@ def two(fresh_app, monkeypatch, vault_key):
     """Operator and the administrators of two customers."""
     _enable(monkeypatch)
     _register_fake()
-    assert fresh_app.post("/setup/operator", json={"email": "op@plat.com", "password": _pw("Operator")}
+    assert fresh_app.post("/setup/operator", json={"email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code()}
                           ).status_code == 201
     return fresh_app, _create_admin(fresh_app, "A", "a@test.com"), _create_admin(fresh_app, "B", "b@test.com")
 
@@ -145,7 +146,7 @@ def test_sessions_belong_to_one_customer(package):
 def test_first_operator_is_not_created_by_a_visitor(fresh_app, monkeypatch):
     from app import config
     monkeypatch.setattr(config, "SAAS_MODE", True)
-    r = fresh_app.post("/setup/operator", json={"email": "x@evil.example", "password": _pw("Operator")})
+    r = fresh_app.post("/setup/operator", json={"email": "x@evil.example", "password": _pw("Operator"), "setup_code": setup_code()})
     assert r.status_code == 403 and "BOOTSTRAP_OPERATOR_EMAIL" in r.text
     assert fresh_app.get("/setup/status").json()["has_users"] is False
 
@@ -184,7 +185,7 @@ def test_alert_channels_of_the_server_stay_silent(fresh_app, monkeypatch):
         def __init__(self, *a, **kw): sent.append("smtp")
         def __enter__(self): return self
         def __exit__(self, *a): return False
-        def starttls(self): return None
+        def starttls(self, context=None): return None
         def login(self, *a): return None
         def send_message(self, *a): return None
 

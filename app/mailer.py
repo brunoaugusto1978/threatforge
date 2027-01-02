@@ -5,8 +5,9 @@ Reuses the SMTP_* variables already used by alerts.
 from __future__ import annotations
 
 import logging
-import smtplib
 import re
+import smtplib
+import ssl
 from email.message import EmailMessage
 
 from app import config
@@ -16,6 +17,14 @@ logger = logging.getLogger(__name__)
 
 def smtp_configured() -> bool:
     return bool(config.SMTP_HOST and config.SMTP_FROM)
+
+
+def tls_context() -> ssl.SSLContext:
+    """smtplib does not check the certificate unless it receives a context."""
+    context = ssl.create_default_context()
+    if not config.SMTP_TLS_VERIFY:
+        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    return context
 
 
 def _redact_invite_tokens(text: str) -> str:
@@ -40,7 +49,7 @@ def send_email(to: str, subject: str, body: str) -> bool:
     try:
         with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=20.0) as server:
             if config.SMTP_STARTTLS:
-                server.starttls()
+                server.starttls(context=tls_context())
             if config.SMTP_USER:
                 server.login(config.SMTP_USER, config.SMTP_PASSWORD)
             server.send_message(msg)

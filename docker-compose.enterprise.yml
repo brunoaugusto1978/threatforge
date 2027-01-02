@@ -1,6 +1,6 @@
 services:
   api:
-    image: threatforge-enterprise-api:0.22.0-local
+    image: threatforge-enterprise-api:0.22.1-local
 
     build:
       context: .
@@ -25,7 +25,7 @@ services:
       - ${THREATFORGE_TELEGRAM_COLLECTION_BOT_TOKEN_HOST_FILE:-/dev/null}:/run/secrets/telegram-collection-bot-token:ro
 
   webhook-worker:
-    image: threatforge-enterprise-api:0.22.0-local
+    image: threatforge-enterprise-api:0.22.1-local
     build:
       context: .
       dockerfile: Dockerfile.enterprise
@@ -45,13 +45,14 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMTP_TLS_VERIFY: ${SMTP_TLS_VERIFY:-true}
     volumes:
       - ${THREATFORGE_ENTERPRISE_LICENSE_HOST_FILE}:/run/secrets/threatforge-license.json:ro
       - ${THREATFORGE_ENTERPRISE_PUBLIC_KEY_HOST_FILE}:/run/secrets/threatforge-license-public.pem:ro
 
   collector:
     profiles: ["telegram-collector"]
-    image: threatforge-enterprise-api:0.22.0-local
+    image: threatforge-enterprise-api:0.22.1-local
     command: ["python", "-m", "app.collection.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -93,7 +94,7 @@ services:
 
   takedown-worker:
     profiles: ["takedown"]
-    image: threatforge-enterprise-api:0.22.0-local
+    image: threatforge-enterprise-api:0.22.1-local
     command: ["python", "-m", "app.phishing.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -125,7 +126,7 @@ services:
   # Imports indicators from the integrations configured on the Integrations screen.
   integration-worker:
     profiles: ["integrations"]
-    image: threatforge-enterprise-api:0.22.0-local
+    image: threatforge-enterprise-api:0.22.1-local
     command: ["python", "-m", "app.integrations.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -159,7 +160,7 @@ services:
   # Scans the brands with continuous monitoring turned on in the Brands screen.
   brand-worker:
     profiles: ["brands"]
-    image: threatforge-enterprise-api:0.22.0-local
+    image: threatforge-enterprise-api:0.22.1-local
     command: ["python", "-m", "app.brand.worker"]
     environment:
       DATABASE_URL: postgresql+psycopg2://threatforge:${POSTGRES_PASSWORD}@db:5432/threatforge
@@ -181,6 +182,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TO: ${SMTP_TO:-}
       SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMTP_TLS_VERIFY: ${SMTP_TLS_VERIFY:-true}
       THREATFORGE_COLLECTION_ORIGIN: ${THREATFORGE_COLLECTION_ORIGIN:-}
       EVIDENCE_STORAGE_BACKEND: ${EVIDENCE_STORAGE_BACKEND:-local}
       EVIDENCE_STORAGE_DIR: ${EVIDENCE_STORAGE_DIR:-/data/evidence}

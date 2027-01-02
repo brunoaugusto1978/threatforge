@@ -17,6 +17,39 @@ and the project aims to follow [Semantic Versioning](https://semver.org/spec/v2.
 - Additional Enterprise operational and reporting capabilities tracked in
   [`ROADMAP.md`](ROADMAP.md).
 
+## [0.22.1] — 2027-01-02 — Security Hardening
+
+### Security
+
+- ThreatForge does not start with the secrets of `.env.example` or with secrets shorter than 16
+  characters. Who knew the example `API_KEY` could enter as the administrator.
+- The creation of the first operator asks for a setup code that is only in the log of the server.
+- Docker Compose opens port 8000 only to the same computer. `THREATFORGE_BIND` changes it. With
+  the Podman file, the database also answers only to the same computer.
+- Signing out also ends copies of the session.
+- Read-only support operators cannot invite, and support cannot invite administrators. An old
+  invitation cannot take an account of a platform operator or of another organization.
+- An imported JSON file can only refer to monitored assets of the same organization, and its records
+  obey the same rules as typed ones.
+- With `EXPOSURE_PII_MASKING=by_role`, leaked personal data is also hidden in the titles of findings,
+  in cases, exports and the dashboard, and the search of cases does not reveal it. In the timeline and
+  the correlation, e-mails are hidden. Docker Compose now passes this variable to the application.
+- The certificate of the mail server is verified. `SMTP_TLS_VERIFY=false` restores the old behavior.
+- Requests that are too large are refused before they are read, and a hostile page cannot keep the
+  phishing analysis busy.
+
+### Added
+
+- `scripts/init-env.sh` creates `.env` with random secrets.
+- The automated tests install ThreatForge with Docker Compose and look for dependencies with known
+  vulnerabilities.
+
+### Fixed
+
+- `/docs` and `/redoc` were removed: the security policy of the pages never let them open.
+  `/openapi.json` stays.
+- An invalid character in `X-API-Key` and a negative `limit` answered with an internal error.
+
 ## [0.22.0] — 2027-01-01 — Customer Data
 
 ### Added

@@ -252,6 +252,9 @@
       <input id="caEmail" type="email" autocomplete="username" required>
       <label for="caPass">Password (min. 10 chars, with one letter and one number)</label>
       <input id="caPass" type="password" autocomplete="new-password" required>
+      <label for="caCode">Setup code</label>
+      <input id="caCode" autocomplete="off" required placeholder="XXXX-XXXX-XXXX">
+      <p class="muted" style="font-size:12px;margin:4px 0 0">It is in the log of the server: <code>docker compose logs api | grep "Setup code"</code></p>
       <button type="submit">Create operator</button>
       <div class="err" id="adminErr"></div>
     </form>

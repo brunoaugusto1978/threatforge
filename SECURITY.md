@@ -2,12 +2,13 @@
 
 ## Supported Versions
 
-ThreatForge is currently in early-stage development. Security fixes will be applied to the latest version available on the `main` branch and to the latest tagged release when applicable.
+ThreatForge is a Community Preview. Security fixes go into the latest release only, so upgrade before
+you report.
 
-| Version | Supported |
-| ------- | --------- |
-| 0.6.x   | Yes       |
-| < 0.6   | No        |
+| Version          | Supported |
+| ---------------- | --------- |
+| Latest release   | Yes       |
+| Earlier releases | No        |
 
 ## Reporting a Vulnerability
 

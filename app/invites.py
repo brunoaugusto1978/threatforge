@@ -60,7 +60,7 @@ def create_invite(
 
 def _resolve(db: Session, token: str) -> TenantInvite | None:
     return db.query(TenantInvite).filter(
-        TenantInvite.token_hash == hash_token(token)).first()
+        TenantInvite.token_hash == hash_token(token)).with_for_update().first()
 
 
 def validate_token(db: Session, token: str) -> dict:
@@ -96,6 +96,9 @@ def accept(db: Session, token: str, password: str, request: Request | None = Non
     user = db.get(User, invite.user_id) if invite.user_id else None
     if user is None:
         user = db.query(User).filter(User.email == invite.email).first()
+    # The account may have been created after the invitation. Its link must not take the account.
+    if user is not None and (user.is_operator or user.tenant_id != invite.tenant_id):
+        raise ValueError("Invalid invite.")
     if user is None or not user.is_active:
         license_limits.ensure_user_seat(db)
     if user is None:

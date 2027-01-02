@@ -6,13 +6,14 @@ O case sobrevive a archive/delete/clear de brand/finding (FK SET NULL + snapshot
 """
 import json
 import os
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, evidence_store, exporters, features
+from app import audit, config, evidence_store, exporters, exposure_ingest as ing, features
 from app.case_intelligence import case_intelligence_summaries, case_pdf_report_context
 from app.auth import Principal, current_tenant_id, require_analyst, require_viewer
 from app.database import get_db
@@ -33,6 +34,30 @@ def _owned_case(db: Session, case_id: int, tid: int) -> InvestigationCase:
     if c is None or c.tenant_id != tid:
         raise HTTPException(status_code=404, detail="Case not found.")
     return c
+
+
+def _masked(value, principal: Principal):
+    """A case opened from a leak carries the e-mail of the person in its title and description."""
+    return ing.mask_tree(value, principal.effective_role(), config.EXPOSURE_PII_MASKING)
+
+
+def _case_out(case: InvestigationCase, principal: Principal) -> dict:
+    return _masked_fields(CaseOut.model_validate(case).model_dump(), principal)
+
+
+def _masked_fields(row: dict, principal: Principal) -> dict:
+    detail = (row.get("finding_snapshot") or {}).get("detail")
+    return {**row, "finding_snapshot": _masked(row.get("finding_snapshot"), principal),
+            **{k: _masked_text(row.get(k), detail, principal) for k in ("title", "description")}}
+
+
+def _masked_text(text, detail, principal: Principal):
+    return ing.mask_text(text, principal.effective_role(), config.EXPOSURE_PII_MASKING, detail)
+
+
+def _case_to_export(case: InvestigationCase, principal: Principal):
+    return SimpleNamespace(**_masked_fields(
+        {c.key: getattr(case, c.key) for c in inspect(InvestigationCase).column_attrs}, principal))
 
 
 def _is_admin(principal: Principal) -> bool:
@@ -111,14 +136,15 @@ def create_case(payload: CaseCreate, request: Request, db: Session = Depends(get
     _audit(db, principal, tid, request, "case.create", case.id,
            {"title": case.title, "severity": case.severity, "brand_id": case.brand_id,
             "finding_id": case.finding_id, "from_finding": False})
-    return CaseOut.model_validate(case).model_dump()
+    return _case_out(case, principal)
 
 
 @router.get("", dependencies=[Depends(require_viewer)])
 def list_cases(status: str | None = None, severity: str | None = None,
                assignee_user_id: int | None = None, brand_id: int | None = None,
                q: str | None = None, limit: int = 100, offset: int = 0,
-               db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
+               db: Session = Depends(get_db), principal: Principal = Depends(require_viewer),
+               tid: int = Depends(current_tenant_id)):
     stmt = select(InvestigationCase).where(InvestigationCase.tenant_id == tid)
     if status:
         stmt = stmt.where(InvestigationCase.status == status)
@@ -129,7 +155,15 @@ def list_cases(status: str | None = None, severity: str | None = None,
     if brand_id is not None:
         stmt = stmt.where(InvestigationCase.brand_id == brand_id)
     if q:
-        stmt = stmt.where(InvestigationCase.title.ilike(f"%{q}%"))
+        if config.EXPOSURE_PII_MASKING == "by_role" and not _is_admin(principal):
+            # Search what the person sees: a search in the real title would reveal the hidden part.
+            titles = db.execute(select(InvestigationCase.id, InvestigationCase.title, InvestigationCase.finding_snapshot)
+                                .where(InvestigationCase.tenant_id == tid))
+            stmt = stmt.where(InvestigationCase.id.in_(
+                [i for i, title, snap in titles
+                 if q.lower() in _masked_text(title, (snap or {}).get("detail"), principal).lower()]))
+        else:
+            stmt = stmt.where(InvestigationCase.title.ilike(f"%{q}%"))
     stmt = stmt.order_by(InvestigationCase.created_at.desc()).limit(max(1, min(limit, 500))).offset(max(offset, 0))
     cases = list(db.scalars(stmt))
     summaries = case_intelligence_summaries(
@@ -137,20 +171,20 @@ def list_cases(status: str | None = None, severity: str | None = None,
     )
     output = []
     for case in cases:
-        row = CaseOut.model_validate(case).model_dump()
-        row["intelligence"] = summaries.get(case.id)
+        row = _case_out(case, principal)
+        row["intelligence"] = _masked(summaries.get(case.id), principal)
         output.append(row)
     return output
 
 
 @router.get("/{case_id}", dependencies=[Depends(require_viewer)])
 def get_case(case_id: int, db: Session = Depends(get_db),
-             tid: int = Depends(current_tenant_id)):
+             principal: Principal = Depends(require_viewer), tid: int = Depends(current_tenant_id)):
     case = _owned_case(db, case_id, tid)
-    row = CaseOut.model_validate(case).model_dump()
-    row["intelligence"] = case_intelligence_summaries(
+    row = _case_out(case, principal)
+    row["intelligence"] = _masked(case_intelligence_summaries(
         db, tenant_id=tid, cases=[case], include_event_ids=True
-    ).get(case.id)
+    ).get(case.id), principal)
     return row
 
 
@@ -201,8 +235,10 @@ def update_case(case_id: int, payload: CaseUpdate, request: Request,
 
     # campos operacionais (analyst+)
     changes = {}
+    shown = _case_out(case, principal)
     for f in ("title", "description", "severity"):
-        if f in provided and provided[f] != getattr(case, f):
+        # the form sends back what it received, which may be masked
+        if f in provided and provided[f] not in (getattr(case, f), shown[f]):
             changes[f] = {"from": getattr(case, f), "to": provided[f]}
             setattr(case, f, provided[f])
 
@@ -211,7 +247,7 @@ def update_case(case_id: int, payload: CaseUpdate, request: Request,
     db.refresh(case)
     if changes:
         _audit(db, principal, tid, request, "case.update", case.id, {"changes": changes})
-    return CaseOut.model_validate(case).model_dump()
+    return _case_out(case, principal)
 
 
 @router.post("/{case_id}/notes", status_code=201, dependencies=[Depends(require_analyst)])
@@ -416,7 +452,7 @@ def export_case_markdown(case_id: int, request: Request,
     evidence = list(db.scalars(select(CaseEvidence).where(
         CaseEvidence.tenant_id == tid, CaseEvidence.case_id == case_id)
         .order_by(CaseEvidence.created_at.asc(), CaseEvidence.id.asc())))
-    md = exporters.render_case_markdown(case, notes, evidence, edition=config.EDITION)
+    md = exporters.render_case_markdown(_case_to_export(case, principal), notes, evidence, edition=config.EDITION)
     _audit(db, principal, tid, request, "case.export", case.id,
            {"format": "markdown", "notes": len(notes), "evidence": len(evidence)})
     return Response(content=md, media_type="text/markdown; charset=utf-8",
@@ -438,7 +474,7 @@ def export_case_stix(case_id: int, request: Request,
     evidence = list(db.scalars(select(CaseEvidence).where(
         CaseEvidence.tenant_id == tid, CaseEvidence.case_id == case_id)
         .order_by(CaseEvidence.created_at.asc(), CaseEvidence.id.asc())))
-    bundle = exporters.render_case_stix_bundle(case, evidence)
+    bundle = exporters.render_case_stix_bundle(_case_to_export(case, principal), evidence)
     _audit(db, principal, tid, request, "case.export", case.id,
            {"format": "stix", "indicators": len(bundle["objects"]) - 2})
     return Response(content=json.dumps(bundle, ensure_ascii=False),
@@ -459,11 +495,11 @@ def export_case_pdf(case_id: int, request: Request,
     """
     case = _owned_case(db, case_id, tid)  # tenant-scoped; cross-tenant -> 404
     try:
-        report_context = case_pdf_report_context(
+        report_context = _masked(case_pdf_report_context(
             db, tenant_id=tid, case=case
-        )
+        ), principal)
         pdf_bytes = exporters.render_case_pdf(
-            case, edition=config.EDITION, **report_context
+            _case_to_export(case, principal), edition=config.EDITION, **report_context
         )
     except features.EnterpriseFeatureRequired as exc:
         _audit(db, principal, tid, request, "feature.denied", case.id,
@@ -512,4 +548,4 @@ def open_case_from_finding(brand_id: int, finding_id: int, request: Request,
     _audit(db, principal, tid, request, "case.create", case.id,
            {"title": case.title, "severity": case.severity, "brand_id": brand_id,
             "finding_id": finding_id, "from_finding": True})
-    return CaseOut.model_validate(case).model_dump()
+    return _case_out(case, principal)

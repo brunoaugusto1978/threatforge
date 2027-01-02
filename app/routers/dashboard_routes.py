@@ -39,7 +39,6 @@ Design constraints (unchanged from the rest of the Community codebase):
 """
 from __future__ import annotations
 
-import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
@@ -57,12 +56,6 @@ from app.models import (Brand, BrandFinding, CollectionConnection,
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"],
                    dependencies=[Depends(require_viewer)])
-
-# Matches the same shape used to detect/mask e-mails elsewhere in Exposure
-# Monitoring (app/schemas.py's observable "email" pattern, relaxed for
-# embedded matches inside a larger title string rather than a whole-value
-# match).
-_EMAIL_IN_TEXT_RE = re.compile(r"[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,63}")
 
 # Fixed vocabularies mirrored from the CheckConstraints in app/models.py — kept
 # local (not imported from other routers) so this module has no coupling to
@@ -226,26 +219,6 @@ def _distribution(db: Session, model, column, tid: int, buckets: tuple[str, ...]
         key = value if value is not None else "unknown"
         out[key] = out.get(key, 0) + int(n)
     return out
-
-
-def _safe_title(title: str | None, role: str, policy: str) -> str | None:
-    """Mask any e-mail address embedded in a free-text title.
-
-    ``ExposureFinding.title`` is not itself PII/PUBLIC-classified the way
-    ``detail`` fields are (see ``app.exposure_ingest.classify``) — it's a
-    human-readable string that some ingestion paths build as e.g.
-    ``f"Credential exposure {email}"``. Rather than dropping the title
-    entirely (which would make the "recent findings" list useless — an
-    operator needs *some* label), every embedded e-mail match is masked
-    through the exact same ``mask_value``/``EXPOSURE_PII_MASKING`` policy
-    used for `detail` elsewhere, so behaviour stays consistent with the rest
-    of Exposure Monitoring: masked only when the tenant has opted into
-    ``by_role`` masking and the caller isn't admin.
-    """
-    if not title:
-        return title
-    return _EMAIL_IN_TEXT_RE.sub(
-        lambda m: ing.mask_value(m.group(0), ing.PII, role, policy), title)
 
 
 @router.get("/overview")
@@ -426,21 +399,21 @@ def dashboard_overview(
     case_summaries = case_intelligence_summaries(
         db, tenant_id=tid, cases=case_rows, include_event_ids=False
     )
+    role = principal.effective_role()
+    policy = config.EXPOSURE_PII_MASKING
     for c in case_rows:
         recent_cases.append({
             "id": c.id,
-            "title": c.title,
+            "title": ing.mask_text(c.title, role, policy, (c.finding_snapshot or {}).get("detail")),
             "severity": c.severity,
             "status": c.status,
             "brand_id": c.brand_id,
             "assignee_user_id": c.assignee_user_id,
             "created_at": _iso(c.created_at),
-            "intelligence": case_summaries.get(c.id),
+            "intelligence": ing.mask_tree(case_summaries.get(c.id), role, policy),
         })
 
     # ---------------- recent exposure findings ----------------
-    role = principal.effective_role()
-    policy = config.EXPOSURE_PII_MASKING
     recent_findings = []
     finding_rows = db.scalars(
         select(ExposureFinding).where(ExposureFinding.tenant_id == tid)
@@ -451,7 +424,7 @@ def dashboard_overview(
         recent_findings.append({
             "id": f.id,
             "exposure_type": f.exposure_type,
-            "title": _safe_title(f.title, role, policy),
+            "title": ing.mask_text(f.title, role, policy, f.detail),
             "severity": f.severity,
             "status": f.status,
             "source": f.source,
@@ -487,21 +460,22 @@ def dashboard_overview(
     # finding are "exposed" — an asset with zero findings has nothing to show.
     top_rows = db.execute(
         select(
-            MonitoredAsset.id, MonitoredAsset.label, MonitoredAsset.asset_type,
+            MonitoredAsset.id, MonitoredAsset.label, MonitoredAsset.value, MonitoredAsset.asset_type,
             MonitoredAsset.criticality, MonitoredAsset.active,
             func.count(ExposureFinding.id).label("finding_count"),
             func.max(ExposureFinding.risk_score).label("max_risk"),
         )
         .join(ExposureFinding, ExposureFinding.asset_id == MonitoredAsset.id)
         .where(MonitoredAsset.tenant_id == tid, ExposureFinding.tenant_id == tid)
-        .group_by(MonitoredAsset.id, MonitoredAsset.label, MonitoredAsset.asset_type,
+        .group_by(MonitoredAsset.id, MonitoredAsset.label, MonitoredAsset.value, MonitoredAsset.asset_type,
                  MonitoredAsset.criticality, MonitoredAsset.active)
         .order_by(func.count(ExposureFinding.id).desc(), func.max(ExposureFinding.risk_score).desc())
         .limit(top_assets_limit)
     ).all()
     top_exposed_assets = [{
         "id": row.id,
-        "label": row.label,
+        "label": ing.mask_text(row.label, role, policy,
+                               {"person": row.value} if row.asset_type in ("identity", "email") else None),
         "asset_type": row.asset_type,
         "criticality": row.criticality,
         "active": bool(row.active),

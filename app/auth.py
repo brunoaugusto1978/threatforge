@@ -17,7 +17,7 @@ from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, mfa, tenant_guard
+from app import config, mfa, tenant_guard, throttle
 from app.database import get_db
 from app.models import ApiKey, OperatorTenantAccess, Tenant, User, utcnow
 from app.security import decode_token, verify_api_key
@@ -52,7 +52,7 @@ def _from_platform_key(request: Request) -> Principal | None:
     api_key = request.headers.get("X-API-Key")
     if not api_key or not config.API_KEY:
         return None
-    if hmac.compare_digest(api_key, config.API_KEY):
+    if hmac.compare_digest(api_key.encode(), config.API_KEY.encode()):
         # chave de plataforma do .env = super admin de serviço (cross-tenant total)
         return Principal(subject="platform-service", role="admin", kind="service",
                          is_operator=True, operator_role="platform_admin", tenant_id=None)
@@ -76,6 +76,11 @@ def _from_tenant_api_key(request: Request, db: Session) -> Principal | None:
     return Principal(subject=f"apikey:{row.prefix}", role=row.role, kind="service",
                      is_operator=False, tenant_id=row.tenant_id)
 
+
+def signed_out_key(payload: dict) -> str:
+    return f"signed-out:{payload.get('jti')}"
+
+
 def _from_cookie(request: Request, db: Session) -> Principal | None:
     token = request.cookies.get(config.COOKIE_NAME)
     if not token:
@@ -87,6 +92,8 @@ def _from_cookie(request: Request, db: Session) -> Principal | None:
     if user is None or not user.is_active:
         return None
     if int(payload.get("pv", 0)) != user.pwd_version:
+        return None
+    if throttle.seen(db, signed_out_key(payload)):
         return None
     return Principal(subject=user.email, role=user.role, kind="user",
                      is_operator=user.is_operator, operator_role=user.operator_role,

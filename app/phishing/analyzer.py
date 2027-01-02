@@ -76,6 +76,7 @@ class _Extractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.page = Page()
         self.base = base
+        self._based = False
         self._skip: list[str] = []
         self._in_title = False
         self._chunks: list[str] = []
@@ -98,7 +99,8 @@ class _Extractor(HTMLParser):
             self._in_title = True
         elif tag == "html":
             p.lang = a.get("lang", "")[:20]
-        elif tag == "base" and a.get("href"):
+        elif tag == "base" and a.get("href") and not self._based:
+            self._based = True  # only the first one counts, as in a browser
             self.base = self._url(a["href"]) or self.base
         elif tag == "form" and len(p.actions) < 100:
             p.actions.append(self._url(a.get("action", "")) or self.base)

@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from app import config
 from app.database import SessionLocal
 from app.models import User
-from app.security import hash_password
+from app.security import hash_password, setup_code
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +25,8 @@ def ensure_operator() -> None:
         email = config.BOOTSTRAP_OPERATOR_EMAIL or config.BOOTSTRAP_ADMIN_EMAIL
         password = config.BOOTSTRAP_OPERATOR_PASSWORD or config.BOOTSTRAP_ADMIN_PASSWORD
         if not (email and password):
-            logger.info("No users and no BOOTSTRAP_OPERATOR_* variables: waiting for /setup/operator")
+            if not config.SAAS_MODE:
+                logger.warning("First access: open ThreatForge and create the operator. Setup code: %s", setup_code())
             return
         op = User(email=email.strip().lower(), hashed_password=hash_password(password),
                   role="admin", is_operator=True, operator_role="platform_admin",

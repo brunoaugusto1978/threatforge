@@ -15,6 +15,7 @@ import logging
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, Query,
                      Request, UploadFile)
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -57,12 +58,15 @@ def _policy() -> str:
 def _asset_out(a: MonitoredAsset, principal: Principal) -> dict:
     out = MonitoredAssetOut.model_validate(a).model_dump()
     cls = ing.PII if a.asset_type in ("identity", "email") else ing.PUBLIC
+    personal = {"person": out["value"]} if cls == ing.PII else None
+    out["label"] = ing.mask_text(out["label"], principal.effective_role(), _policy(), personal)
     out["value"] = ing.mask_value(out["value"], cls, principal.effective_role(), _policy())
     return out
 
 
 def _finding_out(f: ExposureFinding, principal: Principal) -> dict:
     out = ExposureFindingOut.model_validate(f).model_dump()
+    out["title"] = ing.mask_text(out["title"], principal.effective_role(), _policy(), out.get("detail"))
     out["detail"] = ing.mask_detail(out.get("detail") or {}, principal.effective_role(), _policy())
     return out
 
@@ -86,6 +90,11 @@ def _owned_ingest(db, ingest_id, tid) -> ExposureIngestBatch:
     if b is None or b.tenant_id != tid:
         raise HTTPException(status_code=404, detail="Ingest batch not found.")
     return b
+
+
+def _asset_of(db, f) -> MonitoredAsset | None:
+    asset = db.get(MonitoredAsset, f.asset_id) if f.asset_id else None
+    return asset if asset is not None and asset.tenant_id == f.tenant_id else None
 
 
 def _apply_risk(db, tid, f) -> None:
@@ -205,7 +214,7 @@ def get_finding_risk(finding_id: int, db: Session = Depends(get_db),
     f = _owned_finding(db, finding_id, tid)
     bd = (f.detail or {}).get("risk_breakdown")
     if not bd:
-        asset = db.get(MonitoredAsset, f.asset_id) if f.asset_id else None
+        asset = _asset_of(db, f)
         bd = risk.compute(f, asset)
     return bd
 
@@ -290,6 +299,19 @@ def intake_finding(payload: ExposureIntake, request: Request,
     return _finding_out(f, principal)
 
 
+def _checked(db, tid, rec: dict) -> dict | None:
+    """A record of an imported file obeys the same rules as one that is typed."""
+    try:
+        fields = ExposureIntake(**{k: rec[k] for k in ExposureIntake.model_fields if rec.get(k) is not None})
+    except ValidationError:
+        return None
+    if fields.asset_id is not None:
+        asset = db.get(MonitoredAsset, fields.asset_id)
+        if asset is None or asset.tenant_id != tid:
+            return None
+    return {**fields.model_dump(), "title": (fields.title or "")[:300], "_line": rec.get("_line")}
+
+
 @router.post("/import", status_code=201, dependencies=[Depends(require_analyst)])
 def import_file(request: Request, file: UploadFile = File(...), parser: str = Form(...),
                 db: Session = Depends(get_db),
@@ -324,6 +346,11 @@ def import_file(request: Request, file: UploadFile = File(...), parser: str = Fo
         if rec.get("exposure_type") not in EXPOSURE_MVP_TYPES:
             errors += 1
             continue
+        if parser == "json_findings":
+            rec = _checked(db, tid, rec)
+            if rec is None:
+                errors += 1
+                continue
         outcome, f = _persist_record(db, tid, rec, ref, source="file_import",
                                      principal=principal, ingest=batch)
         created += (outcome == "created")
@@ -418,7 +445,7 @@ def _finding_context_description(db: Session, f: "ExposureFinding") -> str:
     d = f.detail or {}
     affected = d.get("email") or d.get("domain") or d.get("url") or d.get("person_label")
     if not affected and f.asset_id:
-        asset = db.get(MonitoredAsset, f.asset_id)
+        asset = _asset_of(db, f)
         affected = asset.label if asset else None
 
     lines = [f"Opened from exposure finding #{f.id} ({f.exposure_type})."]

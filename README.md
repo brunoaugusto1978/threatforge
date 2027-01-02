@@ -6,13 +6,18 @@ ThreatForge is an open source platform for Cyber Threat Intelligence, Digital Ri
 
 ## Release status
 
-**Current release: v0.22.0 — Community Preview** (AGPL-3.0-or-later).
+**Current release: v0.22.1 — Community Preview** (AGPL-3.0-or-later).
 This is a preview, not 1.0: feature-rich and tested, but schema/API/UI may still evolve before a stable 1.0.
 
-- Release notes: [`docs/RELEASE_NOTES_v0.22.0.md`](docs/RELEASE_NOTES_v0.22.0.md)
+- Release notes: [`docs/RELEASE_NOTES_v0.22.1.md`](docs/RELEASE_NOTES_v0.22.1.md)
 - Changelog: [`CHANGELOG.md`](CHANGELOG.md)
 - Roadmap (Community × Enterprise): [`ROADMAP.md`](ROADMAP.md)
 - Governance & maintainer: [`GOVERNANCE.md`](GOVERNANCE.md)
+
+### v0.22.1 — Security Hardening
+
+Safer first installation and fixes from a review of the whole code. Read the
+[notes](docs/RELEASE_NOTES_v0.22.1.md) before you upgrade.
 
 ### v0.22.0 — Customer Data
 
@@ -209,35 +214,17 @@ API keys are tenant-scoped. The `API_KEY` value configured in `.env` works as a 
 
 ## Quick Start with Docker Compose
 
-Copy the example environment file:
+You need Docker with Compose. Download ThreatForge and create `.env` with random secrets:
 
 ```bash
-cp .env.example .env
+git clone https://github.com/brunoaugusto1978/threatforge.git
+cd threatforge
+sh scripts/init-env.sh
 ```
 
-Generate strong values for sensitive variables:
-
-```bash
-openssl rand -hex 32
-openssl rand -hex 32
-openssl rand -hex 32
-```
-
-Edit `.env`:
-
-```bash
-vi .env
-```
-
-Configure at least:
-
-```env
-API_KEY=<generated_value>
-POSTGRES_PASSWORD=<generated_value>
-JWT_SECRET=<generated_value>
-COOKIE_SECURE=false
-APP_BASE_URL=http://localhost:8000
-```
+To write `.env` by hand instead, copy `.env.example` and replace `API_KEY`, `POSTGRES_PASSWORD` and
+`JWT_SECRET`, each with its own `openssl rand -hex 32`. ThreatForge does not start with the values of
+the example.
 
 Notes:
 
@@ -259,16 +246,11 @@ Notes:
 - **If the Postgres data volume was already created with an old password**,
   changing `POSTGRES_PASSWORD` in `.env` alone will not update the database
   user's password — Postgres only reads that variable on first initialization
-  of an empty volume. In that case, reset the local volume:
+  of an empty volume. Change it in the database too, and type the new value when asked:
 
   ```bash
-  docker compose down -v
+  docker compose exec db psql -U threatforge -c '\password threatforge'
   ```
-
-  ⚠️ `docker compose down -v` deletes the named volumes (`pgdata`,
-  `evidence_data`), which **removes all local data** (tenants, users, findings,
-  evidence). Only use it in development/POC environments, never against data
-  you need to keep.
 
 Start the application:
 
@@ -282,10 +264,10 @@ Validate the installation:
 curl http://localhost:8000/health
 ```
 
-Expected response (version tracks the current release, e.g. `0.22.0`):
+Expected response (version tracks the current release, e.g. `0.22.1`):
 
 ```json
-{"status":"ok","service":"threatforge","version":"0.22.0"}
+{"status":"ok","service":"threatforge","version":"0.22.1"}
 ```
 
 The API and UI will be available at:
@@ -294,11 +276,14 @@ The API and UI will be available at:
 http://localhost:8000
 ```
 
-Interactive API documentation is available at:
+The description of the API, for tools that read OpenAPI, is in `http://localhost:8000/openapi.json`.
 
-```text
-http://localhost:8000/docs
-```
+### Access from other computers
+
+By default only the computer that runs ThreatForge can open it. To open it to your network, add
+`THREATFORGE_BIND=0.0.0.0` to `.env` and run `docker compose up -d`. Traffic on port 8000 is not
+encrypted. Outside a network that you trust, keep the default and put a reverse proxy with HTTPS in
+front of it, with `COOKIE_SECURE=true`, `APP_BASE_URL=https://...` and `TRUSTED_PROXY_HOPS=1`.
 
 ## Automated Isolation Selftest
 
@@ -341,6 +326,11 @@ http://localhost:8000/
 ```
 
 On a clean installation, the first step is to create the **platform operator**.
+The screen asks for a setup code, which only the log of the server shows:
+
+```bash
+docker compose logs api | grep "Setup code"
+```
 
 This first user becomes `platform_admin` and can:
 
@@ -662,6 +652,8 @@ case or audit metadata.
 | `SMTP_FROM` | Sender |
 | `SMTP_TO` | Recipient |
 | `SMTP_STARTTLS` | Enables STARTTLS |
+| `EXPOSURE_PII_MASKING` | `by_role` shows leaked personal data in full only to administrators. Notes and evidence stay as they were written |
+| `SMTP_TLS_VERIFY` | `false` accepts any certificate. Only for an internal server |
 
 Each alert channel is independent and best-effort. Failure in one channel does not block scans or the other channels.
 
@@ -780,8 +772,8 @@ See [Public Readiness Check](docs/PUBLIC_READINESS_CHECK.md).
 
 ## Roadmap
 
-ThreatForge Community is currently prepared for **v0.22.0 Community Preview**.
-ThreatForge v0.22.0 adds the export and the deletion of one customer.
+ThreatForge Community is currently prepared for **v0.22.1 Community Preview**.
+ThreatForge v0.22.1 makes the first installation safer.
 ThreatForge v0.21.0 follows the real subdomains of each brand and finds the abandoned ones.
 ThreatForge v0.20.0 adds the two-factor sign-in, password recovery and alerts by e-mail for the team.
 ThreatForge v0.19.0 adds the SaaS mode, with the customers separated by the database.

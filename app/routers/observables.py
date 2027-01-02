@@ -96,7 +96,7 @@ def list_observables(
         stmt = stmt.where(Observable.id.in_(select(ObservableSource.observable_id).where(
             ObservableSource.tenant_id == tid, ObservableSource.source == source,
             ObservableSource.withdrawn_at.is_(None))))
-    stmt = stmt.limit(min(limit, 500)).offset(max(offset, 0))
+    stmt = stmt.limit(max(1, min(limit, 500))).offset(max(offset, 0))
     return list(db.scalars(stmt))
 
 

@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app import config, enterprise_adapter, features, integrations, mfa, password_ref, saas
+from app import body_limit, config, enterprise_adapter, features, integrations, mfa, password_ref, saas, security
 from app.auth import current_tenant_id, get_principal, require_viewer
 from app.bootstrap import ensure_operator
 from app.database import SessionLocal, engine, get_db
@@ -45,6 +45,7 @@ app = FastAPI(
     title="ThreatForge",
     description="Open Source Cyber Threat Intelligence Platform",
     version=config.APP_VERSION,
+    docs_url=None, redoc_url=None,  # those pages load scripts from another site, which the CSP blocks
 )
 
 
@@ -60,6 +61,7 @@ async def _enterprise_feature_required(request: _Request, exc: features.Enterpri
     # Recurso pago/licenciado sem licença ativa -> 402 com bloco de upgrade.
     return _JSONResponse(status_code=402, content=features.payment_required_detail(exc.feature))
 
+security.check_secrets_at_startup()
 saas.check_at_startup()
 create_schema(engine)
 saas.separate_customers(engine)
@@ -90,10 +92,15 @@ async def security_headers(request: Request, call_next):
     # CSP restritiva: sem scripts externos, sem inline-script (UI usa arquivo .js)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     )
+    response.headers.setdefault("Cache-Control", "no-store")  # the answers carry data of the organization
+    if config.COOKIE_SECURE:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
     return response
 
+
+app.add_middleware(body_limit.BodyLimit)  # the last one added runs first
 
 app.include_router(org_routes.router)
 app.include_router(dashboard_routes.router)

@@ -7,8 +7,8 @@ Read-only; investigations are opened via existing endpoints (e.g. exposure case)
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app import correlation
-from app.auth import current_tenant_id, require_viewer
+from app import config, correlation, exposure_ingest as ing
+from app.auth import Principal, current_tenant_id, require_viewer
 from app.database import get_db
 
 router = APIRouter(prefix="/correlation", tags=["correlation"],
@@ -19,7 +19,8 @@ _ENTITY_KINDS = {"finding", "asset", "observable", "surface", "email", "domain",
 
 @router.get("")
 def get_correlation(entity: str = Query(..., description="finding:{id} | asset:{id} | observable:{id} | email:{v} | domain:{v} | hash:{v}"),
-                    db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
+                    db: Session = Depends(get_db), principal: Principal = Depends(require_viewer),
+                    tid: int = Depends(current_tenant_id)):
     kind, sep, ref = entity.partition(":")
     if not sep or kind not in _ENTITY_KINDS or not ref:
         raise HTTPException(status_code=422, detail="invalid entity selector.")
@@ -31,4 +32,4 @@ def get_correlation(entity: str = Query(..., description="finding:{id} | asset:{
     graph = correlation.correlate(db, tid, kind, ref)
     if graph is None:
         raise HTTPException(status_code=404, detail="entity not found.")
-    return graph
+    return ing.mask_tree(graph, principal.effective_role(), config.EXPOSURE_PII_MASKING)

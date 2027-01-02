@@ -31,6 +31,7 @@ os.environ['EVIDENCE_MAX_BYTES'] = '2048'
 from fastapi.testclient import TestClient
 from app import license_limits
 from app.main import app
+from app.security import setup_code
 
 license_limits.COMMUNITY_TENANTS = 100  # this test needs several organizations
 
@@ -39,7 +40,7 @@ def _ok(msg):
 
 def run():
     op = TestClient(app)
-    r = op.post('/setup/operator', json={'email': 'op@plat.com', 'password': _pw('Operator')})
+    r = op.post('/setup/operator', json={'email': 'op@plat.com', 'password': _pw('Operator'), 'setup_code': setup_code()})
     if not r.status_code == 201:
         raise RuntimeError(r.text)
     _ok('platform operator created')

@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 
 from tests.conftest import _pw
+from tests._setup import setup_code
 
 ADMIN = {"email": "admin@test.com", "password": _pw("TenantAdmin")}
 
@@ -176,7 +177,7 @@ def test_required_two_factor_blocks_everything_else(tenant_admin_client, clock, 
 
 def test_administrators_help_who_lost_the_phone(fresh_app, monkeypatch):
     from tests.test_collection_routes import _create_admin
-    assert fresh_app.post("/setup/operator", json={"email": "op@plat.com", "password": _pw("Operator")}).status_code == 201
+    assert fresh_app.post("/setup/operator", json={"email": "op@plat.com", "password": _pw("Operator"), "setup_code": setup_code()}).status_code == 201
     a, b = (_create_admin(fresh_app, n, f"{n}@test.com") for n in "ab")
     clock = Clock(monkeypatch)
     assert a.post("/users", json={"email": "p@test.com", "password": _pw("Person"), "role": "viewer"}).status_code == 201
@@ -232,11 +233,12 @@ def test_support_cannot_take_an_account_with_an_invitation(tenant_admin_client):
     sid = op.post("/operators", json={**creds, "operator_role": "support_operator"}).json()["id"]
     assert op.post(f"/operators/{sid}/tenant-access", json={"tenant_id": tid}).status_code == 201
     assert support.post("/auth/login", json=creds).status_code == 200
-    invite = lambda who, email: who.post(  # noqa: E731
-        f"/tenants/{tid}/invites", json={"email": email, "role": "admin"}).status_code
-    assert invite(support, "new@test.com") == 200
-    assert invite(support, ADMIN["email"]) == 409
-    assert invite(support, "op@plat.com") == invite(op, "support@plat.com") == 409
+    invite = lambda who, email, role="admin": who.post(  # noqa: E731
+        f"/tenants/{tid}/invites", json={"email": email, "role": role}).status_code
+    assert invite(support, "new@test.com", "analyst") == 200
+    assert invite(support, "boss@test.com") == 403  # it would have more access than support has
+    assert invite(support, ADMIN["email"], "viewer") == 409
+    assert invite(support, "op@plat.com", "viewer") == invite(op, "support@plat.com") == 409
     assert _login().status_code == 200
 
 

@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import timeline
-from app.auth import current_tenant_id, require_viewer
+from app import config, exposure_ingest as ing, timeline
+from app.auth import Principal, current_tenant_id, require_viewer
 from app.database import get_db
 from app.models import CredentialIdentity, ExposureFinding, InvestigationCase
 
@@ -49,13 +49,15 @@ def _parse_scope(scope: str, db: Session, tid: int):
 
 @router.get("")
 def get_timeline(scope: str = Query("tenant"), limit: int = Query(100, ge=1, le=500),
-                 db: Session = Depends(get_db), tid: int = Depends(current_tenant_id)):
+                 db: Session = Depends(get_db), principal: Principal = Depends(require_viewer),
+                 tid: int = Depends(current_tenant_id)):
     sc = _parse_scope(scope, db, tid)
     events = timeline.collect(db, tid, sc, limit)
     out = []
     for e in events:
         ts = e.get("ts")
-        out.append({**e, "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts})
+        out.append({**e, "title": ing.mask_text(e.get("title"), principal.effective_role(), config.EXPOSURE_PII_MASKING),
+                    "ts": ts.isoformat() if hasattr(ts, "isoformat") else ts})
     return out
 
 
