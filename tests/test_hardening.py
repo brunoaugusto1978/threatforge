@@ -239,6 +239,15 @@ def test_masking_covers_names_documents_and_the_search(tenant_admin_client, monk
     assert [c["id"] for c in admin.get("/cases?q=maria").json()] == [case]
 
 
+def test_masking_a_long_text_is_fast():
+    from app import exposure_ingest as ing
+    started = time.monotonic()
+    for text in ("%" * 1_000_000, "a@" + "." * 1_000_000, "a@a." * 250_000):
+        ing.mask_text(text, "viewer", "by_role")
+    assert time.monotonic() - started < 10
+    assert ing.mask_text("to victim@acme.example.", "viewer", "by_role") == "to v***@a***.example."
+
+
 # ---------- e-mail ----------
 def test_the_certificate_of_the_mail_server_is_verified(fresh_app, monkeypatch):
     from app import alerts, config, mailer
